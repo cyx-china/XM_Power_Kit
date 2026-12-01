@@ -10,6 +10,11 @@
 2. **默认值以 `UserDefineManage.c:16`（`UserParamDefault`）为唯一数据源**，改完必须重跑 `python Bootloader/tools/gen_param_default.py`（脚本头注释 `Bootloader/tools/gen_param_default.py:1`–`28`，输出 `Bootloader/Inc/boot_param_default.h`）。忘记重跑 = 新机/格式化后用旧默认值。
 3. **bootloader 硬编码了 4 个参数下标**：`BOOT_PARAM_SCREEN_BRIGHT = 49`、`BOOT_PARAM_SCREEN_FLIP = 51`、`BOOT_PARAM_SCREEN_ROTATE = 57`、`BOOT_PARAM_SCREEN_MIRROR = 59`（`Bootloader/Inc/boot.h:160`–`163`）。这 4 个参数**在枚举里的位置不能动**，已在 `boot.h` 里按固定下标取值（`Boot_Storage_Param16`，`Bootloader/boot_storage.c:84`）。
 4. **bootloader 绝不覆盖已存在的参数文件**：`Bootloader/boot_storage.c:69`–`76` 只在 `f_stat` 失败（文件缺失）时写入默认值；任何"顺手补写"都会清掉用户校准。
+6. **参数加载后必须过校验表**：`param_validate()`（`UserCode/Manager/UserDefineManage.c:577`）在 `param_apply_payload` 之后跑，
+   凡 `data_len == 4` 的项都查 `isfinite`（NaN/Inf → 回默认），命中 `param_rules[]`（`:497`）的项查量程，
+   风扇两个温度倒挂时两者一起回默认。**修复不是 clamp 而是整项回默认值**——夹到边界仍是错值。
+   新增参数若要参与校验，必须在 `param_rules[]` 里按枚举 id 补一条；边界围着默认值放宽。
+   修复计数在诊断页「参数」行以 `!N` 显示，排障时先看它：它非 0 说明磁盘/上位机给过非法值。
 5. **负载格式固定**：62 × 4 = 248 字节、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:462` `param_pack_current`、`:472` `param_apply_payload`）。磁盘上每份负载外面还有 16 字节头（布局见 `docs/UserCode/Manager/UserDefineManage.md` 4.0 节）：`0:/uparam.a` / `0:/uparam.b` 双槽，写非当前槽 + 回读校验，掉电最多丢最后一次修改。上位机协议 `CMD_PARAM_SET` 仍然只发 248 字节裸负载，长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:132`）。
 6. **新增参数只能追加到末尾**：加载时只覆盖 `br/4` 项，其余保留默认值（`UserDefineManage.c:243`–`280`）。中间插入 = 旧文件被误读。
 7. **"恢复校准参数"的边界写死为 `DMM_Res_R2K`**（`UserDefineManage.c:178` `PARAM_LAST_CALIBRATION`）；新校准参数必须放在它之前。

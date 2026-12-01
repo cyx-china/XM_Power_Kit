@@ -115,8 +115,15 @@ static void diag_build(void) {
     (void) snprintf(s_items[5].value, sizeof(s_items[5].value), "%u/3", (unsigned) diag_probe_i2c());
 
     s_items[6].label = "参数";
-    (void) snprintf(s_items[6].value, sizeof(s_items[6].value), "%u/%uB",
-                    (unsigned) Param_Number, (unsigned) PARAM_TOTAL_BYTES);
+    if (UserParam_GetRepairCount() > 0U) {
+        /* 加载时发现非法值并回退默认：把修复项数直接摊在诊断页上 */
+        (void) snprintf(s_items[6].value, sizeof(s_items[6].value), "%u/%uB !%u",
+                        (unsigned) Param_Number, (unsigned) PARAM_TOTAL_BYTES,
+                        (unsigned) UserParam_GetRepairCount());
+    } else {
+        (void) snprintf(s_items[6].value, sizeof(s_items[6].value), "%u/%uB",
+                        (unsigned) Param_Number, (unsigned) PARAM_TOTAL_BYTES);
+    }
 
     s_items[7].label = "堆";
     (void) snprintf(s_items[7].value, sizeof(s_items[7].value), "%lu.%luKB",

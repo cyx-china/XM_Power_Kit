@@ -18,16 +18,16 @@
 | `UserParamType_t` | 结构体 | `UserDefineManage.h:98`–`175` | 内存中的参数联合体，字段顺序与枚举一致 |
 | `UserParam` | 全局变量 | `UserDefineManage.c:92` / `.h:177` | 当前参数值；**全工程直接读写字段**，不走 getter |
 | `UserParamDefault` | `const UserParamType_t` | `UserDefineManage.c:16` | 默认值表（指定初始化），是 `gen_param_default.py` 的数据源 |
-| `UserParam_LoadAllValues` | 函数 | `UserDefineManage.c:655` | 加锁加载，见下表 |
-| `UserParam_UpdateSingle` | 函数 | `UserDefineManage.c:663` | 加锁写单项 |
-| `UserParam_ResetToDefault` | 函数 | `UserDefineManage.c:671` | 加锁把**文件**重置为默认值 |
-| `UserParam_SaveAllValues` | 函数 | `UserDefineManage.c:679` | 加锁整体落盘 |
-| `UserParam_ResetCalibrationDefaults` | 函数 | `UserDefineManage.c:705` | 只恢复 0..`DMM_Res_R2K` 段并落盘 |
-| `UserParam_ResetAllDefaults` | 函数 | `UserDefineManage.c:711` | 全部恢复默认并落盘 |
-| `UserParam_IsDefault` | 函数 | `UserDefineManage.c:717` | `memcmp` 比较当前值与默认值 |
-| `Process_Default_Data` | 函数 | `UserDefineManage.c:601` | 把默认值打包到 248 字节缓冲（给上位机） |
-| `Process_Current_Data` | 函数 | `UserDefineManage.c:724` | 把文件内容原样读进 248 字节缓冲 |
-| `Write_Current_Data` | 函数 | `UserDefineManage.c:732` | 用调用者给的缓冲覆盖整个文件 |
+| `UserParam_LoadAllValues` | 函数 | `UserDefineManage.c:815` | 加锁加载，见下表 |
+| `UserParam_UpdateSingle` | 函数 | `UserDefineManage.c:823` | 加锁写单项 |
+| `UserParam_ResetToDefault` | 函数 | `UserDefineManage.c:831` | 加锁把**文件**重置为默认值 |
+| `UserParam_SaveAllValues` | 函数 | `UserDefineManage.c:839` | 加锁整体落盘 |
+| `UserParam_ResetCalibrationDefaults` | 函数 | `UserDefineManage.c:865` | 只恢复 0..`DMM_Res_R2K` 段并落盘 |
+| `UserParam_ResetAllDefaults` | 函数 | `UserDefineManage.c:871` | 全部恢复默认并落盘 |
+| `UserParam_IsDefault` | 函数 | `UserDefineManage.c:877` | `memcmp` 比较当前值与默认值 |
+| `Process_Default_Data` | 函数 | `UserDefineManage.c:761` | 把默认值打包到 248 字节缓冲（给上位机） |
+| `Process_Current_Data` | 函数 | `UserDefineManage.c:884` | 把文件内容原样读进 248 字节缓冲 |
+| `Write_Current_Data` | 函数 | `UserDefineManage.c:892` | 用调用者给的缓冲覆盖整个文件 |
 
 ## 三、函数表
 
@@ -35,16 +35,16 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `UserParam_LoadAllValues(void)` | `UserDefineManage.c:655` | `Param_Lock` → `_NoLock` 版 → `Param_Unlock` |
-| `UserParam_UpdateSingle(UserParamType_e id, const void *value)` | `UserDefineManage.c:663` | 加锁版单项写；**只写文件，不回写 `UserParam`** |
-| `UserParam_ResetToDefault(void)` | `UserDefineManage.c:671` | 加锁版"文件 = 默认值"；**不改内存里的 `UserParam`**（`.c:336` 注释） |
-| `UserParam_SaveAllValues(void)` | `UserDefineManage.c:679` | 加锁版整体落盘（`FA_CREATE_ALWAYS` 覆盖） |
-| `UserParam_ResetCalibrationDefaults(void)` | `UserDefineManage.c:705` | `Param_RestoreRange(0, DMM_Res_R2K)`：内存+文件同时恢复校准段 |
-| `UserParam_ResetAllDefaults(void)` | `UserDefineManage.c:711` | `Param_RestoreRange(0, Param_Number-1)` |
-| `UserParam_IsDefault(UserParamType_e id)` | `UserDefineManage.c:717` | 该参数是否仍为默认；GUI 设备信息页用来显示"未校准" |
-| `Process_Default_Data(uint8_t *buf)` | `UserDefineManage.c:601` | 清零缓冲后按表填默认值，**不加锁**（只读常量） |
-| `Process_Current_Data(uint8_t *buf)` | `UserDefineManage.c:724` | 从文件读满 248 字节，读不满即返回 `HAL_ERROR` |
-| `Write_Current_Data(uint8_t *buf, uint32_t len)` | `UserDefineManage.c:732` | `len` 必须 ∈ (0, 248]，`FA_CREATE_ALWAYS` 整体覆盖 |
+| `UserParam_LoadAllValues(void)` | `UserDefineManage.c:815` | `Param_Lock` → `_NoLock` 版 → `Param_Unlock` |
+| `UserParam_UpdateSingle(UserParamType_e id, const void *value)` | `UserDefineManage.c:823` | 加锁版单项写；**只写文件，不回写 `UserParam`** |
+| `UserParam_ResetToDefault(void)` | `UserDefineManage.c:831` | 加锁版"文件 = 默认值"；**不改内存里的 `UserParam`**（`.c:336` 注释） |
+| `UserParam_SaveAllValues(void)` | `UserDefineManage.c:839` | 加锁版整体落盘（`FA_CREATE_ALWAYS` 覆盖） |
+| `UserParam_ResetCalibrationDefaults(void)` | `UserDefineManage.c:865` | `Param_RestoreRange(0, DMM_Res_R2K)`：内存+文件同时恢复校准段 |
+| `UserParam_ResetAllDefaults(void)` | `UserDefineManage.c:871` | `Param_RestoreRange(0, Param_Number-1)` |
+| `UserParam_IsDefault(UserParamType_e id)` | `UserDefineManage.c:877` | 该参数是否仍为默认；GUI 设备信息页用来显示"未校准" |
+| `Process_Default_Data(uint8_t *buf)` | `UserDefineManage.c:761` | 清零缓冲后按表填默认值，**不加锁**（只读常量） |
+| `Process_Current_Data(uint8_t *buf)` | `UserDefineManage.c:884` | 从文件读满 248 字节，读不满即返回 `HAL_ERROR` |
+| `Write_Current_Data(uint8_t *buf, uint32_t len)` | `UserDefineManage.c:892` | `len` 必须 ∈ (0, 248]，`FA_CREATE_ALWAYS` 整体覆盖 |
 
 ### 内部实现（`*_NoLock` 均假定调用者已持锁）
 
@@ -62,13 +62,17 @@
 | `static bool param_read_payload(uint8_t *payload)` | `UserDefineManage.c:420` | 先双槽，失败再回落旧文件 |
 | `static bool param_store(const uint8_t *payload)` | `UserDefineManage.c:432` | 写非当前有效槽，seq = 有效槽 +1；两槽都坏时写 0 号槽、seq=1 |
 | `static void param_pack_current(uint8_t *buf)` / `static void param_apply_payload(const uint8_t *)` | `UserDefineManage.c:462` / `:472` | 按 `param_desc_table` 在 UserParam ↔ 248 字节负载之间打包/应用 |
-| `static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)` | `UserDefineManage.c:485` | `UserParam = UserParamDefault` → 读双槽 → 失败则迁移旧文件（迁移成功后尽力删掉旧文件）→ 都没有则写默认值 |
-| `static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(id, value)` | `UserDefineManage.c:525` | 读负载 → 改 4 字节（2 字节类型高 2 字节清零）→ `param_store` 整份写另一槽 |
-| `static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void)` | `UserDefineManage.c:558` | 生成默认值负载 → `param_store` |
-| `static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void)` | `UserDefineManage.c:580` | 打包 UserParam → `param_store` |
-| `static HAL_StatusTypeDef Process_Current_Data_NoLock(uint8_t*)` | `UserDefineManage.c:619` | 读一份完整负载（双槽或旧文件） |
-| `static HAL_StatusTypeDef Write_Current_Data_NoLock(uint8_t*, uint32_t)` | `UserDefineManage.c:632` | 长度校验后补 0 到 248 字节，再 `param_store` |
-| `static HAL_StatusTypeDef Param_RestoreRange(uint32_t first, uint32_t last)` | `UserDefineManage.c:688` | 持锁把 [first,last] 的默认值 memcpy 进 `current_ptr`，再整体落盘 |
+| `static float param_rule_value(const ParamDesc_t *desc)` | `UserDefineManage.c:557` | 按 `data_len` 取当前值：4 字节当 float、2 字节当 int16 |
+| `static uint32_t param_validate(void)` | `UserDefineManage.c:577` | 加载后逐项校验：NaN/Inf → 回默认；命中 `param_rules[]` 的越界 → 回默认；风扇两个温度倒挂 → 两者都回默认。结果存 `s_param_repair_count` |
+| `uint32_t UserParam_GetRepairCount(void)` | `UserDefineManage.c:627` | 取上一次加载被修复的项数（诊断页 `gui_diag.c:118` 显示） |
+| `static const ParamRule_t param_rules[]` | `UserDefineManage.c:497` | 44 条 `{id, lo, hi}` 量程规则，**按枚举 id 显式列出**（不是位置初始化，避免成为第 5 份副本） |
+| `static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)` | `UserDefineManage.c:637` | `UserParam = UserParamDefault` → 读双槽 → 失败则迁移旧文件（迁移成功后尽力删掉旧文件）→ 都没有则写默认值 |
+| `static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(id, value)` | `UserDefineManage.c:685` | 读负载 → 改 4 字节（2 字节类型高 2 字节清零）→ `param_store` 整份写另一槽 |
+| `static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void)` | `UserDefineManage.c:718` | 生成默认值负载 → `param_store` |
+| `static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void)` | `UserDefineManage.c:740` | 打包 UserParam → `param_store` |
+| `static HAL_StatusTypeDef Process_Current_Data_NoLock(uint8_t*)` | `UserDefineManage.c:779` | 读一份完整负载（双槽或旧文件） |
+| `static HAL_StatusTypeDef Write_Current_Data_NoLock(uint8_t*, uint32_t)` | `UserDefineManage.c:792` | 长度校验后补 0 到 248 字节，再 `param_store` |
+| `static HAL_StatusTypeDef Param_RestoreRange(uint32_t first, uint32_t last)` | `UserDefineManage.c:848` | 持锁把 [first,last] 的默认值 memcpy 进 `current_ptr`，再整体落盘 |
 
 ## 四、数据布局与读写（62 项 / 19 组 / 248 字节）
 
@@ -193,9 +197,10 @@
 
 #### 文件格式
 
-- 路径 `0:/uparam.bin`，**无文件头、无 CRC、无版本号**，纯 62 × 4 字节。
-- 每项 4 字节小端；`int16_t`/`uint16_t` 只写低 2 字节，高 2 字节恒 0（`UserDefineManage.c:312`、`353`、`441`）。
-- 偏移 = `id * 4`（`UserDefineManage.c:304`）。
+- 生效路径是 `0:/uparam.a` / `0:/uparam.b` 两个槽，每槽 = 16 字节头 + 248 字节负载（布局见 4.0 节）。
+- **负载**每项 4 字节小端；`int16_t`/`uint16_t` 只写低 2 字节，高 2 字节恒 0（`UserDefineManage.c:466` `param_pack_current`、`:475` `param_apply_payload`）。
+- 负载内偏移 = `id * 4`；文件内偏移 = 16 + `id * 4`。
+- 旧格式 `0:/uparam.bin`（裸 248 字节，无头无 CRC）只在两槽都坏时读一次，迁移成功即尽力删除。
 
 #### 谁在什么时候写
 
@@ -216,6 +221,36 @@
 2. **文件变短**：`Process_Current_Data_NoLock` 要求读满 248 字节，否则报 `HAL_ERROR`（`.c:491`）——上位机读旧文件会失败，而"是否补齐"只在 `LoadAllValues` 里做。
 3. **默认值改了**：旧设备的文件不会自动更新，只对"文件缺失/新机/恢复默认"生效。修改默认值后**必须**重跑 `python Bootloader/tools/gen_param_default.py`。
 
+### 4.4 加载后校验（P0-04 起）
+
+磁盘/串口来的 248 字节一律当作不可信输入。`UserParam_LoadAllValues_NoLock` 在
+`param_apply_payload` 之后调用 `param_validate()`（`UserDefineManage.c:577`），三步：
+
+1. **非有限值**：任何 `data_len == 4` 的项，`isfinite()` 不过（NaN/±Inf）→ 整项回默认值。
+   这是最要命的一类：`DPS_Voltage_DAC_Coefficient = NaN` 会让 `voltage_to_dac()` 全返回 NaN，
+   强转成 uint16 就是随机的 DAC 码；`DPS_Voltage_Factor = NaN` 会让电压/电流读数为 NaN 并污染 PID 积分。
+2. **量程**：命中 `param_rules[]`（`UserDefineManage.c:497`）的项按 `lo ≤ v ≤ hi` 检查，越界整项回默认。
+   2 字节项按 `int16_t` 解释——uint16 的 40000 读成 int16 是负数，正好被判越界，符合"比量程大"的直觉。
+3. **交叉字段**：`Fan_FullTemperature < Fan_StartTemperature` 时两个温度都回默认
+   （只修一个会得到 70/60 这种反曲线，风扇行为不可预测）。
+
+**修复策略是"整项回默认值"而不是 clamp**：夹紧到边界仍是错值（DAC 系数被夹到 0 等于没输出），
+回默认至少保证设备可用，且默认值一定在量程内（规则边界就是围着默认值放的）。
+
+修复过（返回值 > 0）就立刻 `param_pack_current` + `param_store` 写回干净值，避免每次上电重复修复；
+旧格式 `0:/uparam.bin` 迁移前也走同一套校验，写回的是校验后的负载。
+
+**刻意不做"关键系数为 0 就拒绝进入对应 APP"**：0 同样在量程外（DAC 系数规则是 `-100000 … -0.001`），
+会被同一条规则修成默认值，因此不存在"系数为 0 仍进入 APP"的路径，拒绝分支永远不可达。
+可见提示改为诊断页的「参数」行：修复过就显示 `62/248B !N`。
+
+**加规则的前提**：`param_rules[]` 只收"物理量程明确"的项，未收录的项只做 NaN/Inf 检查。
+新增参数时若量程明确，应同时加一条规则；边界要围着默认值放宽，不能窄到把合法校准值判掉。
+
+上板验收（2026-12-02，`build/tools/p004_sweep.py`）：
+20 组非法值（NaN/Inf/负数/超量程/亮度 0/风扇倒挂）经 `CMD_PARAM_SET` 注入后 20/20 回默认；
+20 组合法非默认值 20/20 原样保留（不误修）；复位后读回仍是修复值（已落盘）。
+
 ## 五、依赖关系
 
 - 依赖：`ff`（FATFS）、`cmsis_os2`（私有互斥量）、`freertos_os2`（`pvPortMalloc`/`vPortFree`）、`os_handles`（全局 `fil`/`res`/`br`）。
@@ -235,6 +270,13 @@
 - **口径不一致的销毁性风险**：`UserParam_ResetToDefault_NoLock` 只在内存里填默认值、文件里写默认值，但**不**改 `UserParam`——若在 `InitTask` 之前被调用（那时 `UserParam` 全 0），随后有人调 `SaveAllValues` 就会把用户校准清掉。`OtaService.c:240`–`243` 的注释就是踩过这个坑的记录。
 - 上位机 `CMD_PARAM_SET` 要求长度**严格等于** 248（`SerialCoreTask.c:125`），协议版本变化时必须同步改 PC 端。
 - 2 字节类型写入时高 2 字节恒 0（`.c:312`、`317`）；解析缓冲区时必须只读低 2 字节，不能按 `uint32_t` 读。
+
+- **`param_rules[]`（`UserDefineManage.c:497`）是"第五份副本"的弱耦合点**：它按枚举 id 显式列出（不是位置初始化），
+  所以插项/调序**不会**让校验错位，只会让新参数漏掉校验。新增参数且量程明确时应补一条规则；
+  规则的 `lo`/`hi` 要围着默认值放宽，窄了会把合法校准值判成非法并悄悄改回默认。
+- **校验是静默的**：`param_validate()`（`.c:577`）把 NaN/Inf/越界值直接换成默认值，不弹窗不打日志。
+  唯一线索是诊断页「参数」行的 `!N` 与 `UserParam_GetRepairCount()`（`.c:627`）。
+  该计数只在 `UserParam_LoadAllValues` 里更新：GUI 改参数不经过加载，不会刷新它。
 
 ## 七、待确认
 

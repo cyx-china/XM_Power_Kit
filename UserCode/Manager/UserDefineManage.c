@@ -10,6 +10,7 @@
 #include "freertos_os2.h"
 #include "ff.h"  // FATFS核心头文件
 #include "cmsis_os2.h"
+#include <math.h>
 #include "Utils/fs_guard.h"
 
 // -------------------------- 全局变量定义 --------------------------
@@ -477,6 +478,157 @@ static void param_apply_payload(const uint8_t *buf)
     }
 }
 
+/*=========================== P0-04：参数合法性校验 ===========================*/
+/* 从 Flash/串口拿到的负载一律不可信：NaN、Inf、越界、交叉字段矛盾都会让
+   PID 发散或 DAC 打到满量程，所以应用负载后必须过一遍这张表。
+   修复策略是「整项回默认值」而不是夹紧（clamp）：夹紧到边界值仍然是错的
+   （例如 DAC 系数被夹到 0 就等于没有输出），回默认至少保证设备能用。
+   刻意不做「关键系数为 0 就拒绝进入 APP」：0 同样在这张表里被判越界并修复，
+   因此不存在「系数为 0 仍进入 APP」的路径，拒绝分支永远不可达。 */
+
+typedef struct {
+    uint8_t id;
+    float   lo;
+    float   hi;
+} ParamRule_t;
+
+/* 只给「已知物理量程」的项设规则；2 字节项按 int16 解释。
+   没有规则项的 4 字节参数仍会走 isfinite 检查（NaN/Inf 一律回默认）。 */
+static const ParamRule_t param_rules[] = {
+    /* 数控电源：校准与 PID */
+    { DPS_Voltage_Factor,           0.1f,      1000.0f },
+    { DPS_Voltage_DAC_Coefficient, -100000.0f, -0.001f }, /* 必须为负，0 会让输出电压无解 */
+    { DPS_Voltage_DAC_Constant,   -100000.0f, 100000.0f },
+    { DPS_Current_Factor,           0.001f,    1000.0f },
+    { DPS_Loop_P,                   0.0f,     10000.0f },
+    { DPS_Loop_I,                   0.0f,     10000.0f },
+    { DPS_Loop_D,                   0.0f,      1000.0f },
+    /* 数控电源：快速设置（输出上限 40V/12A，留一点余量） */
+    { DPS_Fs_Voltage_1,             0.0f,        40.0f },
+    { DPS_Fs_Current_1,             0.0f,        12.0f },
+    { DPS_Fs_Voltage_2,             0.0f,        40.0f },
+    { DPS_Fs_Current_2,             0.0f,        12.0f },
+    { DPS_Fs_Voltage_3,             0.0f,        40.0f },
+    { DPS_Fs_Current_3,             0.0f,        12.0f },
+    { DPS_Fs_Voltage_4,             0.0f,        40.0f },
+    { DPS_Fs_Current_4,             0.0f,        12.0f },
+    { DPS_Fs_Voltage_5,             0.0f,        40.0f },
+    { DPS_Fs_Current_5,             0.0f,        12.0f },
+    { DPS_Fan_Start,                0.0f,       125.0f },
+    { DPS_Current_Zero_K,         -1000.0f,     1000.0f },
+    { DPS_Current_Zero_B,         -1000.0f,     1000.0f },
+    /* 示波器：分压与程控放大 */
+    { OSC_Factor,                   0.1f,      1000.0f },
+    { OSC_AMP_X2,                   0.5f,      1000.0f },
+    { OSC_AMP_X4,                   0.5f,      1000.0f },
+    { OSC_AMP_X8,                   0.5f,      1000.0f },
+    { OSC_AMP_X16,                  0.5f,      1000.0f },
+    { OSC_AMP_X32,                  0.5f,      1000.0f },
+    { OSC_AMP_X64,                  0.5f,      1000.0f },
+    { OSC_AMP_X128,                 0.5f,      1000.0f },
+    /* 信号发生器 */
+    { DDS_Factor,                   0.1f,      1000.0f },
+    /* 万用表 */
+    { DMM_Voltage_Factor_B,         0.1f,     10000.0f },
+    { DMM_Voltage_Factor_R,         0.1f,     10000.0f },
+    { DMM_Current_Factor,           0.001f,    1000.0f },
+    { DMM_Res_R200_Voltage,         0.1f,        12.0f },
+    { DMM_Res_R200,                 1.0f,   1000000.0f },
+    { DMM_Res_R2K_Voltage,          0.1f,        12.0f },
+    { DMM_Res_R2K,                  1.0f,  10000000.0f },
+    /* 其他配置（2 字节项，按 int16 解释） */
+    { Screen_Brightness,           10.0f,       100.0f },
+    { Screen_Sleeptime,             0.0f,      3600.0f },
+    { Screen_ShowFlip,              0.0f,         1.0f },
+    { Screen_Rotate180,             0.0f,         1.0f },
+    { Screen_FlipHorizontal,        0.0f,         1.0f },
+    { Beezer_Volume,                0.0f,       100.0f },
+    { Beezer_Time,                  1.0f,         8.0f },
+    { Fan_Enable,                   0.0f,         1.0f },
+    { Fan_StartTemperature,        20.0f,        50.0f },
+    { Fan_FullTemperature,         45.0f,        80.0f },
+    { DDS_SwapDac,                  0.0f,         1.0f },
+};
+
+/* 本轮修复的项数，供诊断页显示 */
+static uint32_t s_param_repair_count;
+
+/* 按描述表取当前值（4 字节 float / 2 字节 int16） */
+static float param_rule_value(const ParamDesc_t *desc)
+{
+    if (desc->data_len == 4U) {
+        float v;
+
+        memcpy(&v, desc->current_ptr, sizeof(v));
+        return v;
+    }
+
+    int16_t s;
+
+    memcpy(&s, desc->current_ptr, sizeof(s));
+    return (float) s;
+}
+
+/**
+ * @brief  校验 UserParam 里的每一项，越界/非有限值整项回默认值
+ * @note   结果同时存在 s_param_repair_count，供 UserParam_GetRepairCount 读取
+ * @return 被修复的项数（0 = 全部合法）
+ */
+static uint32_t param_validate(void)
+{
+    uint32_t repaired = 0U;
+
+    for (uint32_t i = 0U; i < (uint32_t) Param_Number; i++) {
+        const ParamDesc_t *desc = &param_desc_table[i];
+
+        /* 第一步：4 字节参数必须是有限浮点，NaN/Inf 直接回默认 */
+        if (desc->data_len == 4U) {
+            float v;
+
+            memcpy(&v, desc->current_ptr, sizeof(v));
+            if (!isfinite(v)) {
+                memcpy(desc->current_ptr, desc->default_ptr, desc->data_len);
+                repaired++;
+                continue;
+            }
+        }
+
+        /* 第二步：命中规则表就查量程；!(v >= lo) 的写法同时挡掉 NaN */
+        for (uint32_t r = 0U; r < (uint32_t) (sizeof(param_rules) / sizeof(param_rules[0])); r++) {
+            if (param_rules[r].id != (uint8_t) i) {
+                continue;
+            }
+
+            float v = param_rule_value(desc);
+
+            if (!(v >= param_rules[r].lo) || !(v <= param_rules[r].hi)) {
+                memcpy(desc->current_ptr, desc->default_ptr, desc->data_len);
+                repaired++;
+            }
+            break;
+        }
+    }
+
+    /* 第三步：交叉字段。满速温度必须不低于启转温度，否则风扇曲线反了 */
+    if (UserParam.Fan_FullTemperature < UserParam.Fan_StartTemperature) {
+        UserParam.Fan_StartTemperature = UserParamDefault.Fan_StartTemperature;
+        UserParam.Fan_FullTemperature  = UserParamDefault.Fan_FullTemperature;
+        repaired += 2U;
+    }
+
+    s_param_repair_count = repaired;
+    return repaired;
+}
+
+/**
+ * @brief  取最近一次参数加载时被修复的项数
+ * @return 修复项数（0 = 上次加载全部合法）
+ */
+uint32_t UserParam_GetRepairCount(void)
+{
+    return s_param_repair_count;
+}
+
 /**
  * @brief  从配置文件加载所有参数到UserParam结构体
  * @note   双槽都坏 → 尝试旧格式文件并迁移 → 都没有就写默认值
@@ -497,12 +649,20 @@ static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
     slot = param_load_slot(buffer, NULL);
     if (slot >= 0) {
         param_apply_payload(buffer);
+        if (param_validate() > 0U) {
+            /* 修复过就立刻写回干净值，否则每次上电都要重复修复一次 */
+            param_pack_current(buffer);
+            (void) param_store(buffer);
+        }
         vPortFree(buffer);
         return HAL_OK;
     }
 
     if (param_read_legacy(buffer)) {
         param_apply_payload(buffer);
+        /* 旧文件是裸 248B，没有任何校验，迁移前先过一遍校验表 */
+        (void) param_validate();
+        param_pack_current(buffer);
         if (param_store(buffer)) {
             /* 迁移成功就把旧文件删掉：留着它会在两个槽都损坏时悄悄复活旧数据，
                让损坏变得不可见 */

@@ -184,6 +184,9 @@ HAL_StatusTypeDef UserParam_ResetCalibrationDefaults(void);   // 只把校准参
 HAL_StatusTypeDef UserParam_ResetAllDefaults(void);           // 全部参数恢复默认
 bool              UserParam_IsDefault(UserParamType_e id);    // 该参数是否仍是默认值
 
+/* P0-04：最近一次参数加载中被修复（回默认值）的项数，0 = 全部合法 */
+uint32_t          UserParam_GetRepairCount(void);
+
 HAL_StatusTypeDef Process_Default_Data(uint8_t *buf);
 HAL_StatusTypeDef Process_Current_Data(uint8_t* buf);
 HAL_StatusTypeDef Write_Current_Data(uint8_t *buf, uint32_t len);

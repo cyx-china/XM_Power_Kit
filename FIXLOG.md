@@ -22,6 +22,7 @@
 | P0-17 | 蓝牙 DMA 接收「正好写满一圈」时整圈丢包 | SerialLink / 协议链路 | 已修复·已上板自检（指针算术 5 组） | 2026-12-01 |
 | P0-02 | FATFS 全局 fil / res / br 跨任务共享 | 参数 / 图形 / 文件服务 | 已修复·已上板并发压测（400 轮 0 失败） | 2026-12-01 |
 | P0-03 | 参数文件无 magic/版本/CRC，Save/Reset 原地覆盖 | UserDefineManage（参数持久化） | 已修复·已上板验证（A/B 双槽 + 迁移 + 损坏回落） | 2026-12-01 |
+| P0-04 | 参数加载后不做范围/NaN 校验 | UserDefineManage（参数持久化） | 已修复·已上板验证（20 组非法值全回默认，20 组合法值零误修） | 2026-12-01 ~ 12-02 |
 
 ---
 
@@ -1184,3 +1185,78 @@ UINT bw;                                             // UserDefineManage.c:94
 - **`layout_version` 变了旧负载直接判无效**（不尝试逐项兼容），此时会回落到旧 `uparam.bin` 或默认值，校准数据需要重做——这是刻意的取舍。
 - 测试中观察到 `f_unlink("0:/uparam.bin")` 偶尔「复活」（FATFS 目录扇区回写时机 + 复位打断）。双槽设计不依赖它：旧文件只是最后兜底，删不掉也不会盖过有效槽。
 - 与 P0-02 的锁配合：所有槽读写都在 `FsGuard` 内，`s_param_scratch` 才有单线程保证。
+
+---
+
+## P0-04 参数加载后不做范围 / NaN 校验
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-04
+- **状态**：已修复·已上板验证（20 组非法值全回默认，20 组合法值零误修）
+- **日期**：2026-12-01 ~ 12-02
+- **改动文件**：`UserCode/Manager/UserDefineManage.c`、`UserCode/Manager/UserDefineManage.h`、`UserCode/Gui/gui_diag.c`
+
+### 1. 问题
+
+`UserParam_LoadAllValues` 把磁盘/串口来的 248 字节原样 `memcpy` 进 `UserParam`，没有任何合法性检查。
+参数文件是外部 Flash 上的普通文件（可被上位机 `CMD_PARAM_SET` 整包覆盖，也可能半写），
+一个 NaN 或越界值就能让设备进入危险状态：
+
+- `DPS_Voltage_DAC_Coefficient = NaN` → `voltage_to_dac()` 返回 NaN，强转 `uint16_t` 得到随机 DAC 码，输出可能打到满量程；
+- `DPS_Voltage_Factor = NaN/0` → 电压/电流读数为 NaN，PID 积分被污染后发散布；
+- `DPS_Loop_P = 1e9` → CC 环增益爆掉，DAC 直接饱和；
+- `Screen_Brightness = 0` → 黑屏（`InitTask` 里有 1..100 的夹紧，但那只是显示层）；
+- `Fan_FullTemperature < Fan_StartTemperature` → 风扇曲线反了。
+
+### 2. 根因
+
+加载路径只做「文件在哪、CRC 对不对」，**不判断值本身是否物理合理**。P0-03 加的头/CRC 只能防写坏，防不了上位机写进来的合法 CRC 非法值。
+
+### 3. 改动
+
+1. **`param_rules[]`（`UserDefineManage.c:497`）**：44 条 `{uint8_t id; float lo; float hi;}`。
+   按枚举 id **显式列出**（不是位置初始化），因此插项/调序不会像 `param_desc_table` 那样静默错位，最多是漏校验。
+2. **`param_validate()`（`.c:577`）** 三步：
+   - 所有 `data_len == 4` 的项先过 `isfinite()`，NaN/±Inf → 整项回默认值；
+   - 命中规则的项按 `lo ≤ v ≤ hi` 检查，越界 → 整项回默认值（判定写法 `!(v >= lo) || !(v <= hi)` 顺带挡住 NaN）；
+   - 交叉字段：`UserParam.Fan_FullTemperature < UserParam.Fan_StartTemperature` 时两者一起回默认。
+   2 字节项统一按 `int16_t` 读：`uint16` 的 40000 读成 int16 是负数，正好被判越界。
+3. **修复即落盘**：`UserParam_LoadAllValues_NoLock`（`.c:637`）在 `param_apply_payload` 后调用，
+   返回值 > 0 时 `param_pack_current` + `param_store` 写回干净值，避免每次上电重复修复；
+   旧格式 `0:/uparam.bin` 迁移前也过同一套校验，写回的是校验后的负载。
+4. **`UserParam_GetRepairCount()`（`.c:627`，声明 `.h:188`）** + 诊断页「参数」行显示 `62/248B !N`（`gui_diag.c:118`）。
+
+### 4. 设计取舍：不实现「关键系数为 0 就拒绝进入 APP」
+
+大纲建议关键系数为 0 时拒绝进入对应 APP。实际做法是不拒绝，理由：
+DAC 系数规则是 `-100000 … -0.001`，0 天然在量程外，会被同一条规则修成默认值；
+**修复之后不存在「系数为 0 仍进入 APP」的路径**，拒绝分支永远不可达，加了也只是死代码。
+真正需要防的是「用户不知道参数被改过」，因此把可见性放在诊断页的修复计数上。
+（另一层现实原因：工程里没有全局 toast/蜂鸣接口，`set_toast_show` 是 `gui_settings.c` 的 static，
+拒绝进入 APP 时没有任何提示手段，用户只会觉得按钮坏了。）
+
+修复策略也刻意不用 clamp：夹到边界仍是错值（DAC 系数夹到 0 等于没输出），
+整项回默认至少保证设备能用，而且默认值一定在量程内。
+
+### 5. 验证（上板，2026-12-02）
+
+固件烧 `0x08010000`（`-- Verified OK`），串口 `COM3` 用 `build/tools/p004_sweep.py`：
+
+| 用例 | 结果 |
+|---|---|
+| 20 组非法值（NaN/Inf/负数/超量程/亮度 0/风扇倒挂）整包注入 | `GET` 回来后 20/20 等于默认值 |
+| 20 组合法非默认值注入（12.5 / -100.5 / 50 / 3.3 / 0.5 / 22.0 / 60 / 300 / 64 / 35/70 / 0.02 …） | 20/20 原样保留，无误修 |
+| 复位后读回 | 修复值已落盘，仍是默认值（不再触发修复） |
+| 基线恢复 | 248 字节与注入前逐字节一致 |
+
+单项用例（`build/tools/p004_test.py`）：`DPS_Voltage_Factor` NaN→12.0、`DPS_Voltage_DAC_Coefficient` 0→-102.09、
+`DPS_Loop_P` 1e9→40、`DPS_Loop_I` Inf→30、`DMM_Res_R2K` 0→2000、`Screen_Brightness` 0→100、
+`Fan_Start/Fan_Full` 70/60→40/60，重启后全部保持。
+
+构建：FLASH 176636 B / 448 KB（38.50 %），RAM 73576 B（56.13 %），CCMRAM 32 KB。
+
+### 6. 遗留与注意
+
+- `param_rules[]` 是「第五份副本」的弱耦合点：漏一条只是少一条校验，不会错位；但新增参数若量程明确应补规则。
+- 规则边界必须围着默认值放宽：窄了会把合法校准值判成非法并**静默**改回默认。
+- 校验是静默的，唯一线索是诊断页的 `!N`；`UserParam_GetRepairCount()` 只在 `LoadAllValues` 里更新，GUI 改参数不会刷新它。
+- `DPS_Current_Zero_K/B = 0` 是「未校准」的合法值，不能当越界处理（规则里留了 0 在内）。

@@ -2458,17 +2458,17 @@
      {
       "name": "diag_draw",
       "static": true,
-      "loc": "gui_diag.c:127"
+      "loc": "gui_diag.c:134"
      },
      {
       "name": "diag_on_key",
       "static": true,
-      "loc": "gui_diag.c:147"
+      "loc": "gui_diag.c:154"
      },
      {
       "name": "diag_on_enter",
       "static": true,
-      "loc": "gui_diag.c:160"
+      "loc": "gui_diag.c:167"
      }
     ],
     "kind": "component"
@@ -2747,52 +2747,52 @@
      {
       "name": "UserParam_LoadAllValues",
       "static": false,
-      "loc": "UserDefineManage.c:655"
+      "loc": "UserDefineManage.c:815"
      },
      {
       "name": "UserParam_UpdateSingle",
       "static": false,
-      "loc": "UserDefineManage.c:663"
+      "loc": "UserDefineManage.c:823"
      },
      {
       "name": "UserParam_ResetToDefault",
       "static": false,
-      "loc": "UserDefineManage.c:671"
+      "loc": "UserDefineManage.c:831"
      },
      {
       "name": "UserParam_SaveAllValues",
       "static": false,
-      "loc": "UserDefineManage.c:679"
+      "loc": "UserDefineManage.c:839"
      },
      {
       "name": "UserParam_ResetCalibrationDefaults",
       "static": false,
-      "loc": "UserDefineManage.c:705"
+      "loc": "UserDefineManage.c:865"
      },
      {
       "name": "UserParam_ResetAllDefaults",
       "static": false,
-      "loc": "UserDefineManage.c:711"
+      "loc": "UserDefineManage.c:871"
      },
      {
       "name": "UserParam_IsDefault",
       "static": false,
-      "loc": "UserDefineManage.c:717"
+      "loc": "UserDefineManage.c:877"
      },
      {
       "name": "Process_Default_Data",
       "static": false,
-      "loc": "UserDefineManage.c:601"
+      "loc": "UserDefineManage.c:761"
      },
      {
       "name": "Process_Current_Data",
       "static": false,
-      "loc": "UserDefineManage.c:724"
+      "loc": "UserDefineManage.c:884"
      },
      {
       "name": "Write_Current_Data",
       "static": false,
-      "loc": "UserDefineManage.c:732"
+      "loc": "UserDefineManage.c:892"
      },
      {
       "name": "Param_MutexInit",
@@ -2802,47 +2802,47 @@
      {
       "name": "Param_Lock",
       "static": true,
-      "loc": "UserDefineManage.c:193"
+      "loc": "UserDefineManage.c:194"
      },
      {
       "name": "Param_Unlock",
       "static": true,
-      "loc": "UserDefineManage.c:198"
+      "loc": "UserDefineManage.c:199"
      },
      {
       "name": "UserParam_LoadAllValues_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:485"
+      "loc": "UserDefineManage.c:637"
      },
      {
       "name": "UserParam_UpdateSingle_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:525"
+      "loc": "UserDefineManage.c:685"
      },
      {
       "name": "UserParam_ResetToDefault_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:558"
+      "loc": "UserDefineManage.c:718"
      },
      {
       "name": "UserParam_SaveAllValues_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:580"
+      "loc": "UserDefineManage.c:740"
      },
      {
       "name": "Process_Current_Data_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:619"
+      "loc": "UserDefineManage.c:779"
      },
      {
       "name": "Write_Current_Data_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:632"
+      "loc": "UserDefineManage.c:792"
      },
      {
       "name": "Param_RestoreRange",
       "static": true,
-      "loc": "UserDefineManage.c:688"
+      "loc": "UserDefineManage.c:848"
      }
     ],
     "kind": "component"
@@ -4719,13 +4719,13 @@
   "PWM_SetBrightness": "SwitchManager.c:30",
   "PWM_SetDuty": "SwitchManager.c:12",
   "PWM_SetFanDuty": "SwitchManager.c:54",
-  "Param_Lock": "UserDefineManage.c:193",
-  "Param_RestoreRange": "UserDefineManage.c:688",
-  "Param_Unlock": "UserDefineManage.c:198",
+  "Param_Lock": "UserDefineManage.c:194",
+  "Param_RestoreRange": "UserDefineManage.c:848",
+  "Param_Unlock": "UserDefineManage.c:199",
   "PrintINA226Data": "INA226_Driver.c:211",
-  "Process_Current_Data": "UserDefineManage.c:724",
-  "Process_Current_Data_NoLock": "UserDefineManage.c:619",
-  "Process_Default_Data": "UserDefineManage.c:601",
+  "Process_Current_Data": "UserDefineManage.c:884",
+  "Process_Current_Data_NoLock": "UserDefineManage.c:779",
+  "Process_Default_Data": "UserDefineManage.c:761",
   "Quadratic_Interpolation": "fft.c:119",
   "Refresh_Curerrent": "APP/DmmCoreTask.c:623",
   "Refresh_DSO_Waveform": "DsoCoreTask.c:488",
@@ -4814,17 +4814,18 @@
   "UpdateLableValues": "DpsCoreTask.c:1203",
   "UpdateStatusBarInfo": "DpsCoreTask.c:1181",
   "UsageFault_Handler": "boot_it.c:72",
-  "UserParam_IsDefault": "UserDefineManage.c:717",
-  "UserParam_LoadAllValues": "UserDefineManage.c:655",
-  "UserParam_LoadAllValues_NoLock": "UserDefineManage.c:485",
-  "UserParam_ResetAllDefaults": "UserDefineManage.c:711",
-  "UserParam_ResetCalibrationDefaults": "UserDefineManage.c:705",
-  "UserParam_ResetToDefault": "UserDefineManage.c:671",
-  "UserParam_ResetToDefault_NoLock": "UserDefineManage.c:558",
-  "UserParam_SaveAllValues": "UserDefineManage.c:679",
-  "UserParam_SaveAllValues_NoLock": "UserDefineManage.c:580",
-  "UserParam_UpdateSingle": "UserDefineManage.c:663",
-  "UserParam_UpdateSingle_NoLock": "UserDefineManage.c:525",
+  "UserParam_GetRepairCount": "UserDefineManage.c:627",
+  "UserParam_IsDefault": "UserDefineManage.c:877",
+  "UserParam_LoadAllValues": "UserDefineManage.c:815",
+  "UserParam_LoadAllValues_NoLock": "UserDefineManage.c:637",
+  "UserParam_ResetAllDefaults": "UserDefineManage.c:871",
+  "UserParam_ResetCalibrationDefaults": "UserDefineManage.c:865",
+  "UserParam_ResetToDefault": "UserDefineManage.c:831",
+  "UserParam_ResetToDefault_NoLock": "UserDefineManage.c:718",
+  "UserParam_SaveAllValues": "UserDefineManage.c:839",
+  "UserParam_SaveAllValues_NoLock": "UserDefineManage.c:740",
+  "UserParam_UpdateSingle": "UserDefineManage.c:823",
+  "UserParam_UpdateSingle_NoLock": "UserDefineManage.c:685",
   "WakeUp": "SensorTask.c:155",
   "WaveGen_ApplyDacSwap": "wave_generator.c:642",
   "WaveGen_CommonInit": "wave_generator.c:73",
@@ -4843,8 +4844,8 @@
   "WaveGen_Square": "wave_generator.c:242",
   "WaveGen_Stop": "wave_generator.c:625",
   "WaveGen_UpStep": "wave_generator.c:325",
-  "Write_Current_Data": "UserDefineManage.c:732",
-  "Write_Current_Data_NoLock": "UserDefineManage.c:632",
+  "Write_Current_Data": "UserDefineManage.c:892",
+  "Write_Current_Data_NoLock": "UserDefineManage.c:792",
   "YPLXT18x18": "font.c:191",
   "about_draw": "gui_about.c:15",
   "about_on_enter": "gui_about.c:54",
@@ -4890,9 +4891,9 @@
   "default": "LcdFlushTask.c:118",
   "diag_build": "gui_diag.c:82",
   "diag_cal_count": "gui_diag.c:64",
-  "diag_draw": "gui_diag.c:127",
-  "diag_on_enter": "gui_diag.c:160",
-  "diag_on_key": "gui_diag.c:147",
+  "diag_draw": "gui_diag.c:134",
+  "diag_on_enter": "gui_diag.c:167",
+  "diag_on_key": "gui_diag.c:154",
   "diag_probe_i2c": "gui_diag.c:42",
   "digit_page_handler": "DpsCoreTask.c:774",
   "dmm_a_cal_handler": "DMM_A_Calibrate.c:118",
@@ -5034,21 +5035,23 @@
   "ota_info": "OtaService.c:255",
   "ota_rollback": "OtaService.c:425",
   "ovp_margin": "PID.c:64",
-  "p_rd16": "UserDefineManage.c:234",
-  "p_rd32": "UserDefineManage.c:239",
-  "p_wr16": "UserDefineManage.c:244",
-  "p_wr32": "UserDefineManage.c:250",
+  "p_rd16": "UserDefineManage.c:235",
+  "p_rd32": "UserDefineManage.c:240",
+  "p_wr16": "UserDefineManage.c:245",
+  "p_wr32": "UserDefineManage.c:251",
   "panic_wait": "boot_it.c:14",
-  "param_apply_payload": "UserDefineManage.c:472",
-  "param_crc32": "UserDefineManage.c:259",
-  "param_load_slot": "UserDefineManage.c:360",
-  "param_pack_current": "UserDefineManage.c:462",
-  "param_read_legacy": "UserDefineManage.c:390",
-  "param_read_payload": "UserDefineManage.c:420",
-  "param_read_slot": "UserDefineManage.c:280",
+  "param_apply_payload": "UserDefineManage.c:473",
+  "param_crc32": "UserDefineManage.c:260",
+  "param_load_slot": "UserDefineManage.c:361",
+  "param_pack_current": "UserDefineManage.c:463",
+  "param_read_legacy": "UserDefineManage.c:391",
+  "param_read_payload": "UserDefineManage.c:421",
+  "param_read_slot": "UserDefineManage.c:281",
+  "param_rule_value": "UserDefineManage.c:557",
   "param_select_handler": "APP/AwgTask.c:540",
-  "param_store": "UserDefineManage.c:432",
-  "param_write_slot": "UserDefineManage.c:313",
+  "param_store": "UserDefineManage.c:433",
+  "param_validate": "UserDefineManage.c:577",
+  "param_write_slot": "UserDefineManage.c:314",
   "pd_apply": "APP/PdTask.c:354",
   "pd_draw_badges": "APP/PdTask.c:107",
   "pd_draw_chip": "APP/PdTask.c:125",
