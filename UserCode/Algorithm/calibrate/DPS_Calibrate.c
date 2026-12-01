@@ -40,6 +40,11 @@ static uint8_t DpsCal_Display_CurPage_current = 0;
 static float DpsCal_OutputCal_Data[18] = {0};
 static uint8_t mode = 0;
 
+/* 本轮拟合结果：不成功就不允许保存（P0-20）。
+   IDLE = 没跑过/正在跑，OK = 拟合通过并且已写入 UserParam，FAIL = 拟合失败。 */
+typedef enum { CAL_STATE_IDLE = 0, CAL_STATE_OK, CAL_STATE_FAIL } cal_state_t;
+static cal_state_t cal_state = CAL_STATE_IDLE;
+
 // ============= 校准页面枚举 =============
 typedef enum DpsCalPage{
     DpsCal_Origin_Voltage_Main = 0,
@@ -126,6 +131,8 @@ static const DpsCal_Param_t DpsCal_Voltage_Param[9] = {
 // 数控电源校准 入口函数
 void DPS_Calibrate_Enter(void) {
     DrawDpsCalibratePage();     // 绘制主界面
+    mode      = 0;              /* 每次进入校准都从"未校准"开始，避免上一次的成功标志直接跳到保存 */
+    cal_state = CAL_STATE_IDLE;
     
     DpsPower_OFF();             // 关闭电源输出
     DpsRelease_ON();            // 开启泄放电阻
@@ -494,7 +501,12 @@ static void DpsCal_Origin_Current_Main_handler(KeyEventMsg_t msg) {
         else if (DpsCal_Origin_CurPage_current == 1) {                                          // 如果选中的是下一步按钮
             /* 先做"电流零点 vs 输出电压"的扫描拟合（约 17 秒）：输出会一路升到 36V，
                结束后断电放电回到 0V，后面的显示校准照原流程从 0V 升上去 */
-            (void) DpsCal_RunZeroSweep();
+            if (!DpsCal_RunZeroSweep()) {
+                /* 扫描失败（带载、点数不够、拟合 R2 过低）：RunZeroSweep 已经把原因写在提示框里，
+                   这里停在原点页，不带着旧系数进入显示校准 */
+                StartBeezer(0);
+                return;
+            }
 
             DpsCal_Page_Current = DpsCal_Display_Voltage_Main;                                  // 将当前页面移交给 电压显示校准 主页面
             
@@ -520,9 +532,12 @@ static void DpsCal_Origin_Current_Main_handler(KeyEventMsg_t msg) {
             
             // 电源参数配置（PID 任务同时在跑，I2C3 总线必须加锁）
             if (osMutexAcquire(IIC3_MutexHandle, osWaitForever) == osOK) {
-                MCP4725_WriteFast(&hmcp4725_DC, 2800, MCP4725_MODE_NORMAL);
+                /* 用当前目标电压算 DAC（P0-20）：原来写死的 2800 对应约 12.5V，
+                   合闸瞬间会先把输出顶到两位数电压再被 PID 拉回目标 */
+                MCP4725_WriteFast(&hmcp4725_DC, PID_VoltageToDac(Target_Voltage), MCP4725_MODE_NORMAL);
                 osMutexRelease(IIC3_MutexHandle);
             }
+            PID_InvalidateDacCache();       // 外部写过 DAC，让 PID 下一次强制重写
             IsPowerOn = true;               // 开启PID运算
             DpsPower_ON();                  // 开启PID输出
             osDelay(100);              // 等待100ms稳定  
@@ -699,13 +714,24 @@ static void DpsCal_Display_Current_Edit_handler(KeyEventMsg_t msg) {
     lcd_draw_string(110,207,DpsCurrentDisplayMsg, &yahei18x18,0xFFFF,0x18c6,0);
 }
 
+/**
+ * @brief  当前轮校准是否允许保存
+ * @note   只有拟合成功才能把系数写进参数区；失败时保持 mode=0，再按一次 SET 就是重试而不是保存坏系数。
+ */
+static bool dps_cal_can_save(void)
+{
+    return cal_state == CAL_STATE_OK;
+}
+
 // 输出校准 主界面
+
 static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
     if ((msg.key == KEY_SET || msg.key == KEY_ENCODER) && msg.event == KEY_EVENT_CLICK) {
         Suspend_IndevDetectTask();
         StartBeezer(0);
 
         if (mode == 0) {
+            cal_state = CAL_STATE_IDLE;     /* 重新跑一轮，结果出来前不允许保存 */
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"开始自动校准，请耐心等待", &yahei16x16,0xdf3c,0x29a7,1);
@@ -758,19 +784,25 @@ static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
                 lcd_draw_string(25,165,"校准成功，参数已保存！", &yahei16x16,0xdf3c,0x29a7,1);
                 UserParam.DPS_Voltage_DAC_Coefficient = DPS_Voltage_DAC_Coefficient;
                 UserParam.DPS_Voltage_DAC_Constant = DPS_Voltage_DAC_Constant;
+                cal_state = CAL_STATE_OK;
             } else {
                 char fail_msg[32];
                 DpsCal_FormatFailMsg(fit_flags, fit_r2, fail_msg, sizeof fail_msg);
                 lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
                 lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
                 lcd_draw_string(25,165, fail_msg, &yahei16x16,0xF800,0x29a7,1);
+                cal_state = CAL_STATE_FAIL;
             }
-            mode = 1;
+            mode = dps_cal_can_save() ? 1U : 0U;   /* 拟合失败就不进入保存态 */
             Resume_IndevDetectTask();
         }
         else if (mode == 1) {
-            Cal_SaveParamsChecked();      // 保存并检查返回值
-            Calibrate_ReturnToMain();   // 返回主界面
+            if (dps_cal_can_save()) {
+                Cal_SaveParamsChecked();      // 保存并检查返回值
+                Calibrate_ReturnToMain();     // 返回主界面
+            } else {
+                mode = 0;                     // 兜底：失败态永远不能走到保存
+            }
         }
     }
     else return;

@@ -18,6 +18,7 @@
 | P0-06 | Error_Handler 只闪灯不死机复位 | 系统 / main | 已修复·已上板验证（注入错误→记录→复位→恢复） | 2026-12-01 |
 | P0-19 | DPS 写 DAC 失败仍继续上电 | DPS / DpsCoreTask | 已修复·已上板验证（NACK 注入→不合闸） | 2026-12-01 |
 | P0-18 | DPS 扫描模式完全关闭保护 | DPS / DpsSafety | 已修复·已上板验证（1.2 倍仍 30ms 切断） | 2026-12-01 |
+| P0-20 | 校准失败仍可保存坏系数 | CAL / DPS_Calibrate | 已修复·已上板验证（保存门控+DAC 换算） | 2026-12-01 |
 
 ---
 
@@ -923,4 +924,68 @@ limit = target_current + margin_of(...DPS_OCP...) * scan_scale;
 - 1.5 倍是折中值：零点校准的过冲实测没超过目标的 1.1 倍，但**没有在 36V 满载扫描全程实测**（需要人工接校准流程），后续做完整校准回归时确认不误切。
 - OCP 同样放宽到 1.5 倍余量（10A 目标 → 11.5A 切断），扫描时输出电流本身很小，主要防的是"短路/负载异常"。
 - 扫描结束仍然必须 `SetScanMode(false)` + `Reset()`，这一点没变。
+
+---
+
+## P0-20 校准失败仍置 mode=1，可保存坏系数
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-20
+- **状态**：代码已修复，**已上板验证（保存门控 3 态 + DAC 换算 5 点）**；完整校准流程需人工接万用表，未跑
+- **涉及文件**：`UserCode/Algorithm/calibrate/DPS_Calibrate.c`、`UserCode/Algorithm/PID.c`、`UserCode/Algorithm/PID.h`
+
+### 1. 问题
+
+```c
+(void) DpsCal_RunZeroSweep();   // 返回值直接丢弃
+ ...
+MCP4725_WriteFast(&hmcp4725_DC, 2800, MCP4725_MODE_NORMAL);   // 写死 2800
+ ...
+if (fit_flags == 0U) { ...成功... } else { ...失败提示... }
+mode = 1;                        // 失败也进"保存态"
+```
+
+三个后果：
+
+1. 拟合失败（R2 过低、点数不够）后 `mode` 仍是 1，**再按一次 SET 就把坏系数写进参数区**，之后 DPS 精度不可信且没有任何提示；
+2. `DpsCal_RunZeroSweep()` 失败（例如带载时电压扫不上去）也照样进入显示校准，用旧零点数据继续；
+3. 合闸前硬写 DAC=2800。按当前系数（-102.09 / 4072.2）反算约 **12.5V**，而当时目标是 5V：合闸瞬间输出先被顶到两位数电压，再由 PID 拉回。
+
+另外 `mode` 从不清零，第二次进校准会直接跳过校准进保存态。
+
+### 2. 改动
+
+- 新增 `cal_state`（`CAL_STATE_IDLE/OK/FAIL`）与 `dps_cal_can_save()`：**只有拟合成功才允许保存**；`mode = dps_cal_can_save() ? 1 : 0`，失败时再按一次 SET = 重试。
+- 保存分支加双保险：`else if (mode == 1) { if (dps_cal_can_save()) {...} else { mode = 0; } }`。
+- `DPS_Calibrate_Enter()` 里复位 `mode = 0; cal_state = IDLE;`（每次进校准都从头开始）。
+- `DpsCal_RunZeroSweep()` 返回值参与流程：失败就停在原点页（函数内部已经把"请移除负载"等原因写在提示框里），不带着旧系数继续。
+- 硬写 2800 改为 `PID_VoltageToDac(Target_Voltage)`，写完调 `PID_InvalidateDacCache()`；PID 里新增对外包装（`voltage_to_dac` 原本是 static）。
+
+### 3. 上板验证
+
+自检 `DPS_CalSaveGateSelfTest()`（临时）记录到 `g_cal_gate_probe[8]`：
+
+| 下标 | 内容 | 实测 | 说明 |
+|---|---|---|---|
+| 0 | `cal_state=OK` → can_save | 1 | 成功可保存 |
+| 1 | `cal_state=FAIL` → can_save | 0 | **失败禁止保存** |
+| 2 | `cal_state=IDLE` → can_save | 0 | 没跑过也不能保存 |
+| 3 | `PID_VoltageToDac(1.0V)` | 3970 | 4072.2-102.09≈3970 |
+| 4 | `PID_VoltageToDac(5.0V)` | 3562 | 4072.2-510.45≈3562 |
+| 5 | `PID_VoltageToDac(12.5V)` | 2796 | **≈ 旧的 2800，证实原硬编码约等于 12.5V** |
+| 6 | `PID_VoltageToDac(36.0V)` | 397 | 上限 |
+| 7 | `PID_VoltageToDac(100.0V)` | 397 | 超量程被钳到 36V |
+
+`mdw 0x2000E5E0 8` → `00000001 00000000 00000000 00000f82 00000dea 00000aec 0000018d 0000018d`，逐项吻合。
+
+自检代码已删除，重新构建烧写，串口正常。
+
+### 4. 构建
+
+- text **174276**（P0-18 后 174180，+96）/ data 33544 / bss 72592。
+
+### 5. 遗留与注意
+
+- **完整校准未跑**：9 点扫描会把输出推到 36V、需要万用表读数，本轮只验证了状态机与 DAC 换算，没验证"失败后按下 SET 走的是重试"这条 UI 路径（要真实制造拟合失败）。
+- 失败后 `cal_state=FAIL`，界面上仍显示失败原因，再按 SET 重跑；没有再单独加"禁止保存"的提示文字（`DpsCal_FormatFailMsg` 已经说明失败原因）。
+- `PID_VoltageToDac()` 只做电压→DAC，不改 PID 内部状态；外部用完必须 `PID_InvalidateDacCache()`。
 

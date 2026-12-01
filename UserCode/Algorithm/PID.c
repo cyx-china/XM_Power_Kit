@@ -47,6 +47,15 @@ static uint16_t cc_dac_floor(void) {
 }
 
 /**
+ * @brief  对外提供"目标电压 -> DAC"的换算（含与 PID 完全一致的限幅）
+ * @note   校准等外部代码直接写 DAC 时必须走这里，不要再写死数值（P0-20）。
+ */
+uint16_t PID_VoltageToDac(float voltage)
+{
+    return voltage_to_dac(voltage);
+}
+
+/**
  * @brief  过压回退阈值（相对目标电压的余量）
  * @note  取「目标电压的 5%」与「0.2V」中较大者：低压档位不会被标定误差误触发，高压档位也不会放得过宽。
  *        这是控制层的软回退；更外层的硬保护（DpsSafety，max(0.4V, 8%)）必须留得比它宽，
