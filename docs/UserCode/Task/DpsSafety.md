@@ -28,7 +28,7 @@
 | `DpsSafety_Reset` | 函数 | `DpsSafety.h:55` | 清故障锁存 + 重新进入静默期（开输出、进入 APP 时调用） |
 | `DpsSafety_Disarm` | 函数 | `DpsSafety.h:56` | 清计时与目标快照、退出回落态，**保留**故障锁存 |
 | `DpsSafety_ClearFault` | 函数 | `DpsSafety.h:57` | 用户确认后清故障，等同 `Reset` |
-| `DpsSafety_SetScanMode` | 函数 | `DpsSafety.h:58` | 诊断扫描期间彻底关三路保护，**扫描结束必须置 false** |
+| `DpsSafety_SetScanMode` | 函数 | `DpsSafety.h:58` | 诊断扫描期间 OVP/OCP 阈值放宽 1.5 倍、关闭 SCP，**扫描结束必须置 false** |
 | `DpsSafety_Update` | 函数 | `DpsSafety.h:70` | 1ms 一次的保护判定，参数：实测电压/实测电流/目标电压/目标电流/是否 CC/输出是否开启 |
 | `DpsSafety_GetFault` | 函数 | `DpsSafety.h:74` | 读锁存的故障码 |
 | `DpsSafety_CodeText` | 函数 | `DpsSafety.h:75` | 故障码 → `"OVP"`/`"OCP"`/`"SCP"`/`"---"`（只返回静态字符串，界面直接画） |
@@ -94,7 +94,7 @@
 ### 状态机细节
 
 - **`Disarm` 不清故障、`Reset` 清**：手动关机（`Dps_TurnOutputOff`）用 `Disarm`，故障码保留到用户确认；开输出（`Dps_TurnOutputOn`）用 `Reset`，清锁存并重启静默期。**顺序不能反**：`Reset` 之后必须紧跟写 DAC 与合闸，否则静默期跑掉一部分。
-- **`SetScanMode(true)` 必须配对 `SetScanMode(false)`**（`DpsSafety.h:58`）。扫描期间保护全关，若异常退出后没置回，保护永久失效；当前唯一调用点是 `DPS_Calibrate.c:353/396`，中间如果提前 `return` 就会漏复位，改校准流程时要保证两条路径都复位。
+- **`SetScanMode(true)` 必须配对 `SetScanMode(false)`**（`DpsSafety.h:58`）。扫描期间 OVP/OCP 阈值放宽 1.5 倍、SCP 关闭（P0-18 之前是三路全关），若异常退出后没置回，保护会一直处于放宽态；当前唯一调用点是 `DPS_Calibrate.c:353/396`，中间如果提前 `return` 就会漏复位，改校准流程时要保证两条路径都复位。
 - **目标值变更的判定门槛 `0.05V / 0.02A`**（`DpsSafety.c:162-163`）：小于此变化不重启静默期。编码器每格 0.01V，连续转动时只有累计超过 0.05V 才 rearm——否则每转一格就清一次计时，保护永远不生效；但反过来，**缓慢下调电压**（每 300ms 内只降 0.04V）不会触发回落态，只能靠正常限值判定，这是设计取舍。
 - **回落态语义方向**：只有"新目标低于当前电压"才进回落态；上调设定时不进入（电压本来就在目标下方）。已在回落态中继续下调时**不重置** `s_v_trough`，否则基准会被一次次抬高，限值形同虚设（`DpsSafety.c:168-175`）。
 

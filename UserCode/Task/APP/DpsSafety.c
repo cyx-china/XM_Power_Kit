@@ -39,7 +39,7 @@ static uint32_t s_scp_since;
 static bool  s_settling;
 static float s_v_trough;                        /* 进入回落态以来的最低实测电压 */
 
-static bool  s_scan_mode;                       /* 诊断扫描期间彻底关闭保护 */
+static bool  s_scan_mode;                       /* 诊断扫描：阈值放宽 + 关 SCP，OVP/OCP 保留 */
 
 /* ========================== 内部辅助 ========================== */
 
@@ -88,7 +88,7 @@ static float margin_of(float base, float ratio, float absolute)
 void DpsSafety_SetScanMode(bool on)
 {
     s_scan_mode = on;
-    if (on) {                       /* 扫描期间不判任何保护，也不能残留计时 */
+    if (on) {                       /* 进入扫描：清零计时与回落态（阈值在 Update 里按倍数放宽） */
         counters_clear();
         s_settling = false;
     }
@@ -144,17 +144,17 @@ DpsFault_t DpsSafety_Update(float voltage, float current,
         DpsSafety_Disarm();
         return s_fault;
     }
-    if (s_scan_mode) {                      /* 诊断扫描：保护全部让位 */
-        counters_clear();
-        return s_fault;
-    }
+    /* 诊断扫描不是"关保护"：OVP/OCP 阈值放宽 DPS_SCAN_MARGIN_SCALE 倍，SCP 关闭。
+       扫描期间目标电压跟着扫描点走，放宽后的 OVP 依然能拦住真实过压。
+       SCP 之所以关：扫描从 1V 起步、限流放开到 10A，低压段本来就在恒流，判定没有意义。 */
+    const float scan_scale = s_scan_mode ? DPS_SCAN_MARGIN_SCALE : 1.0f;
     if (s_fault != DPS_FAULT_NONE) {         /* 已跳闸：保持锁存，等用户确认 */
         return s_fault;
     }
 
     now = osKernelGetTickCount();
 
-    normal_margin = margin_of(target_voltage, DPS_OVP_RATIO_MARGIN, DPS_OVP_ABS_MARGIN);
+    normal_margin = margin_of(target_voltage, DPS_OVP_RATIO_MARGIN, DPS_OVP_ABS_MARGIN) * scan_scale;
     normal_limit  = target_voltage + normal_margin;
 
     /* 目标值被改动：重新进入静默期，防止"把电压调低"被当成过压 */
@@ -214,7 +214,7 @@ DpsFault_t DpsSafety_Update(float voltage, float current,
     }
 
     /* ---------- OCP：电流超过目标 + max(0.3A, 10%) 持续 100ms ---------- */
-    limit = target_current + margin_of(target_current, DPS_OCP_RATIO_MARGIN, DPS_OCP_ABS_MARGIN);
+    limit = target_current + margin_of(target_current, DPS_OCP_RATIO_MARGIN, DPS_OCP_ABS_MARGIN) * scan_scale;
     cond_track(current > limit, now, &s_ocp_active, &s_ocp_since);
     if (s_ocp_active && ((uint32_t) (now - s_ocp_since) >= DPS_OCP_DELAY_MS)) {
         s_fault = DPS_FAULT_OCP;
@@ -222,7 +222,7 @@ DpsFault_t DpsSafety_Update(float voltage, float current,
     }
 
     /* ---------- SCP：限流状态 + 电压 < 0.9V 持续 300ms ---------- */
-    if ((int32_t) (now - s_scp_arm_tick) >= 0) {
+    if (!s_scan_mode && ((int32_t) (now - s_scp_arm_tick) >= 0)) {
         cond_track(cc_mode && (voltage < DPS_SCP_VOLTAGE_V), now, &s_scp_active, &s_scp_since);
         if (s_scp_active && ((uint32_t) (now - s_scp_since) >= DPS_SCP_DELAY_MS)) {
             s_fault = DPS_FAULT_SCP;

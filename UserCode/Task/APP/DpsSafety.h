@@ -43,6 +43,10 @@
 #define DPS_OVP_SETTLE_RISE_ABS   0.5f      /* 回落态里允许的电压回升绝对量（V） */
 #define DPS_OVP_SETTLE_RISE_RATIO 0.05f     /* 回落态里允许的电压回升相对量（过程最低电平的 5%） */
 
+/* 诊断扫描（DPS 零点校准的 36V 扫描）期间 OVP/OCP 阈值放宽的倍数。
+   放宽不是关闭：1.5 倍下 OVP 仍在目标的 ~1.12 倍以内切断，扫描过程的正常过冲不会误切。 */
+#define DPS_SCAN_MARGIN_SCALE     1.5f
+
 /* ========================== 类型 ========================== */
 typedef enum {
     DPS_FAULT_NONE = 0,
@@ -55,7 +59,7 @@ typedef enum {
 void DpsSafety_Reset(void);                 /* 清故障锁存 + 进入静默期（开输出/进入 APP 时调用） */
 void DpsSafety_Disarm(void);                /* 关输出：清计时与目标快照，保留故障锁存 */
 void DpsSafety_ClearFault(void);            /* 用户确认后清故障（等同于 Reset） */
-void DpsSafety_SetScanMode(bool on);        /* 诊断扫描期间彻底关闭三路保护（扫描结束后必须置 false） */
+void DpsSafety_SetScanMode(bool on);        /* 诊断扫描：OVP/OCP 阈值放宽 1.5 倍、关闭 SCP，扫描结束必须置 false */
 
 /**
  * @brief  每 1ms 调用一次的保护判定

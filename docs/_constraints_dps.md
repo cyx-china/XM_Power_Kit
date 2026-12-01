@@ -62,7 +62,7 @@
 - [ ] **电流零点补偿必须在 IIR 之前**，否则 `Current_PID` 带假电流 —— `APP/DpsCoreTask.c:589-591`
 - [ ] **电流零点补偿只在 `IsPowerOn` 时施加**，否则截距 B 被重复计入，零点推偏约 1 计数（3.2mA）—— `APP/DpsCoreTask.c:593-600`
 - [ ] **补偿量按乘以 `DPS_Voltage_Factor` 后的实际电压计算**（K 量纲为 计数/V）—— `APP/DpsCoreTask.c:587`、`APP/DpsCoreTask.c:598`
-- [ ] **诊断扫描必须配对 `DpsSafety_SetScanMode(true/false)`**，期间三路保护全关，遗漏则为永久失效 —— `APP/DpsSafety.h:58`、`APP/DpsSafety.c:88-95`、`Algorithm/calibrate/DPS_Calibrate.c:353/396`
+- [ ] **诊断扫描必须配对 `DpsSafety_SetScanMode(true/false)`**，期间 OVP/OCP 阈值放宽 1.5 倍、SCP 关闭（P0-18 之后），遗漏则保护一直处于放宽态 —— `APP/DpsSafety.h:58`、`APP/DpsSafety.c:88-95`、`Algorithm/calibrate/DPS_Calibrate.c:353/396`
 - [ ] **ADC 时钟**：PLLM=4/PLLN=144/PLLP=2（HCLK 72MHz）、APB2=HCLK/2 → ADC 18MHz，低于 F407 的 36MHz 上限 —— `Core/Src/main.c:166-182`、`APP/DpsCoreTask.c:1417`
 
 ## 八、UI 刷新与显示缓存

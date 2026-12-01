@@ -149,7 +149,7 @@ if (IsPowerOn) {
 - **顺序必须是"先补偿再做 IIR"**（`DpsCoreTask.c:589-591`）：否则 `Current_PID` 也带着假电流，恒流环在高压下会误判。
 - 与 PID 的关系：`Current_PID`（α=0.2 的快滤波）喂给 PID 与恒流环，`Current`（α=0.02 的慢滤波）只给显示。补偿是**输入侧**修正，PID 参数不需要随之调整；但 `DPS_Current_Zero_K/B` 拟合错（例如带载扫描）会直接表现为"高压下恒流误触发"。
 - 拟合点的定义必须与回调一致：`DPS_Calibrate.c:384` 的 `DpsCal_Zero_I[count] = raw_i + DPS_Current_Original`，即 y 是"扣掉零点之后的残差"，所以 **V=0 那个点不在曲线上**（注释 `DPS_Calibrate.c:271-272`）。
-- 扫描必须先断电泄放，保证起点接近 0V（`DPS_Calibrate.c:345-351`，`osDelay(600)`）；扫描期间 `DpsSafety_SetScanMode(true)` 让三路保护让位，全程 `SetTargetCurrent(MAX_OUTPUT_CURRENT)` 放开限流走恒压。
+- 扫描必须先断电泄放，保证起点接近 0V（`DPS_Calibrate.c:345-351`，`osDelay(600)`）；扫描期间 `DpsSafety_SetScanMode(true)` 把 OVP/OCP 阈值放宽 1.5 倍并关闭 SCP（P0-18 之后），全程 `SetTargetCurrent(MAX_OUTPUT_CURRENT)` 放开限流走恒压。
 - 每点先用 `Current > DPS_ZERO_CAL_LOAD_LIMIT(0.20f)` 判"带载"并 `break`（`DPS_Calibrate.c:375`）——带载测出来的零点没有意义。**注意 `Current` 是慢滤波显示值**，判据滞后于真实电流。
 - `DpsCal_FitZeroLine` 要求 `n ≥ 5`（`DPS_Calibrate.c:302`），少于 5 点直接放弃、提示"请移除负载"，**此时不写参数**——"宁可不补偿，也不能把 NaN 存进 uparam.bin"（`DPS_Calibrate.c:296`）。
 
