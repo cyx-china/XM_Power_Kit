@@ -87,6 +87,11 @@ static void home_draw(void) {
     Gui_TextCenter(160, 5, "XM Power Kit", &ui_title, GUI_COL_TITLE, GUI_COL_BG);
     Gui_Line(0, 34, 319, 34, GUI_COL_CARD);
 
+    /* 降级运行（P0-07）：右上角黄色 "!"；I2C 器件缺失可在诊断页「传感器 n/3」看到，参数降级看「参数」行的 !N */
+    if (Init_WarnFlags != 0U) {
+        Gui_Text(298, 4, "!", &ui_title, GUI_COL_WARN, GUI_COL_BG);
+    }
+
     for (i = 0; i < HOME_TILE_NUM; i++) {
         home_draw_tile(i, i == s_cursor);
     }

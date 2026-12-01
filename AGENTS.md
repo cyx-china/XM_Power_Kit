@@ -119,7 +119,7 @@
 | FileService | [UserCode/Task/FileService.md](docs/UserCode/Task/FileService.md) | 80 | 13 |
 | GuiTask | [UserCode/Task/GuiTask.md](docs/UserCode/Task/GuiTask.md) | 88 | 4 |
 | IndevDetectTask | [UserCode/Task/IndevDetectTask.md](docs/UserCode/Task/IndevDetectTask.md) | 80 | 4 |
-| InitTask | [UserCode/Task/InitTask.md](docs/UserCode/Task/InitTask.md) | 85 | 2 |
+| InitTask | [UserCode/Task/InitTask.md](docs/UserCode/Task/InitTask.md) | 73 | 6 |
 | LcdFlushTask | [UserCode/Task/LcdFlushTask.md](docs/UserCode/Task/LcdFlushTask.md) | 66 | 14 |
 | OtaService | [UserCode/Task/OtaService.md](docs/UserCode/Task/OtaService.md) | 109 | 18 |
 | PageSelectTask | [UserCode/Task/PageSelectTask.md](docs/UserCode/Task/PageSelectTask.md) | 69 | 3 |

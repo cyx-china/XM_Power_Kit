@@ -17,6 +17,16 @@ static uint8_t Key_ReadLevel(IndevTypeDef key){
         default: return 0;
     }
 }
+/* 是否有任意按键处于按下状态：只读电平，不做消抖，给 InitTask 的错误页用 */
+uint8_t Key_AnyPressed(void)
+{
+    for (uint8_t i = 0; i < (uint8_t) KEY_NUM; i++) {
+        if (Key_ReadLevel((IndevTypeDef) i) != 0U) {
+            return 1U;
+        }
+    }
+    return 0U;
+}
 
 void Key_Init(void)
 {

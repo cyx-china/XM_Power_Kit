@@ -41,6 +41,14 @@ extern char Sys_Version[30];
 extern MCP4725_HandleTypeDef hmcp4725_DC;
 extern MCP4725_HandleTypeDef hmcp4725_OSC;
 
+/* 初始化降级位图（P0-07）：0 = 全部正常；用于主界面黄色告警 */
+#define INIT_WARN_INA226        (1UL << 0)
+#define INIT_WARN_TMP102        (1UL << 1)
+#define INIT_WARN_MCP4725_DC    (1UL << 2)
+#define INIT_WARN_MCP4725_OSC   (1UL << 3)
+#define INIT_WARN_PARAM         (1UL << 4)
+extern volatile uint32_t Init_WarnFlags;
+
 /*================== SensorTask =================*/
 extern volatile float Input_Voltage;    // 输入电压
 extern volatile float Input_Current;    // 输入电流

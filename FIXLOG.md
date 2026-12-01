@@ -24,6 +24,7 @@
 | P0-03 | 参数文件无 magic/版本/CRC，Save/Reset 原地覆盖 | UserDefineManage（参数持久化） | 已修复·已上板验证（A/B 双槽 + 迁移 + 损坏回落） | 2026-12-01 |
 | P0-04 | 参数加载后不做范围/NaN 校验 | UserDefineManage（参数持久化） | 已修复·已上板验证（20 组非法值全回默认，20 组合法值零误修） | 2026-12-01 ~ 12-02 |
 | P0-05 | 全工程无 IWDG / WWDG 看门狗 | 系统 / 任务调度 | 已修复·已上板验证（挂起 SensorTask 后 1.5 s 复位；4 分钟老化 0 复位） | 2026-12-02 |
+| P0-07 | InitTask 初始化失败即死循环，无法降级/恢复 | 系统 / InitTask | 已修复·已上板验证（分级/降级/重试恢复/按键回 bootloader 四路径） | 2026-12-02 |
 
 ---
 
@@ -1330,3 +1331,49 @@ FreeRTOS 只保证"调度器还在切任务"，不保证"每个任务都在推�
 - 诊断页没有显示看门狗状态（`gui_diag.c` 的 `DIAG_ITEM_NUM = 8` 已把 320x240 纵向空间用满），现场只能看串口 banner 或 `Wdt_GetXxx()`。
 - `WDT_IWDG_RELOAD = 1500`（1.5 s）比 ROADMAP 建议的 2 s 短；要更宽松可改 2000（最坏 2.46 s）。
 - HardFault 目前由 `Error_Handler_Report`（P0-06）忙等 2 s 后软复位，与 IWDG 1.5 s 会"抢"——两者都能恢复，但复位原因可能记成 IWDG 而不是 HardFault。
+
+
+## P0-07 InitTask 初始化失败即死循环，无法降级/恢复
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-07
+- **状态**：已修复·已上板验证（分级/降级/可恢复重试/按键回 bootloader 四条路径都实测）
+- **日期**：2026-12-02
+- **改动文件**：`UserCode/Task/InitTask.c`（整体重写，243 → 319 行）、`UserCode/Drivers/Indev_Drivers/Keys.c` / `Keys.h`（新增 `Key_AnyPressed`）、`UserCode/Task/UserTask.h`（`INIT_WARN_*` 宏与 `Init_WarnFlags`）、`UserCode/Gui/gui.h`（`GUI_COL_WARN`）、`UserCode/Gui/gui_home.c`（标题右侧黄色 `!`）
+
+### 1. 问题现象
+
+初始化任意一环失败（外部 Flash 掉线、FATFS 挂载失败、某颗 I2C 器件不响应），`Start_InitTask` 都进同一个死循环：每 2 秒往 USART3 重发一行错误串，界面停在状态页，**永远不恢复**。拔掉 INA226 或 TMP102 这种"不是必须"的器件也会让整机停在初始化页，用户只能断电；而且没有任何进入维护模式（重传字库/固件）的入口。
+
+### 2. 根因
+
+- `Sys_Init` 把七项结果汇总成一个 `pass` 布尔，任何一项失败都返回 false，调用方不区分"致命"和"可降级"。
+- 失败循环里没有任何重试逻辑（Flash 接触不良是瞬态故障，重挂一次通常就好）。
+- 失败页面没有任何按键处理；而 bootloader 恰好支持"上电按住任意键进 USB 维护模式"，应用却没有把控制权交回去的通道。
+
+### 3. 改动
+
+- **分级**：`Init_Periph_Once()`（LCD/风扇/按键/编码器，只做一次）→ `Init_Storage()`（**致命**：`FLASH_Init` + `f_mount`）→ `Init_Devices()`（**可降级**：INA226/TMP102/MCP4725×2/参数）。
+- **致命路径**：`while (!Init_Storage())` 每 2 秒重试；错误页（红底，因为字库就在外部 Flash 里）上每 20 ms 轮询 `Key_AnyPressed()`，按住累计 1.5 秒 → `NVIC_SystemReset()` 交还 bootloader（它检测到按键会停在 USB 维护模式）。**不在应用里格式化**：应用需要 `0:/font` 下 17 个字库文件，而 `Boot_Storage_Provision()` 只补目录和两个文件，格式化后 GUI 再也画不出字。
+- **可降级路径**：失败只置 `Init_WarnFlags` 位（`INIT_WARN_INA226/TMP102/MCP4725_DC/MCP4725_OSC/PARAM`），状态页停 2 秒，进系统后主界面标题右侧画黄色 `!`（`gui_home.c:91`）。
+- **`f_mount` 失败先 `f_mount(NULL, "0:", 0)` 卸卷**再重试：FATFS 在卷已挂载时再 `f_mount` 直接返回 `FR_OK`，不卸卷的重试是"假成功"。
+- **`Key_AnyPressed()`** 直接读 GPIO（不消抖、不入队、不碰 `keys[]`）。初始化期 `InitTask` 是 `Realtime7`，`IndevDetectTask` 的 `Key_Scan` 根本不跑，队列里不会有事件。
+
+### 4. 上板验证（COM3 + OpenOCD 读 RAM，探针已删净）
+
+用临时探针（`P007_PROBE` 0/1/2/3，验证后删除）在各阶段记录 `HAL_GetTick()`，读 `g_p007_t[8]`：
+
+| 场景 | 外部 Flash 阶段 | 状态页停留 | 初始化总时长 | 结果 |
+|---|---|---|---|---|
+| 正常启动 | 2 ms | 0 | 193 ms | `Init_WarnFlags = 0`，串口 55 字节应答正常 |
+| 前两次 `FLASH_Init` 失败 | 4237 ms（2×2 s 重试） | 0 | 4428 ms | **自动恢复**，`Init_WarnFlags = 0`，系统照常进主界面 |
+| 强制 INA226 失败 | 2 ms | 2096 ms | 2288 ms | `Init_WarnFlags = 1`（bit0），系统继续运行，主界面出 `!` |
+| 永久失败 + 按键按住 | — | — | — | 每次 1.5 s 后 `NVIC_SystemReset`，`.noinit` 计数器 50 s 内 0→1→2→3→4→5 递增，即反复交还 bootloader |
+
+另：正常启动 4 分钟串口轮询（每 2 s 一次 `CMD_SYS_INFO`）无失败，`s_feed_count` 稳定增长，无复位。构建：FLASH 177680 B（38.73%）、RAM 73784 B（56.29%）。
+
+### 5. 取舍与遗留
+
+- 不做"参数非法就拒绝进入对应 APP"：P0-04 的校验会把越界/NaN 一并修回默认值，不存在"系数为 0 还能进 APP"的路径，那个分支不可达。
+- 错误页只在"按住按键"时才复位；没有自动复位（避免现场误以为设备坏了又在重启）。
+- `Init_WarnFlags` 置位后没有清除点，要保持到复位；其它 APP 页面暂时不显示 `!`，也看不到具体是哪一项降级——诊断页尚未展开这 5 位。
+- 真实拔线（INA226 / TMP102 / 外部 Flash 接触不良）没有物理操作条件，用探针在代码里等价注入；按键按住同样是探针注入（`|| 1`），按下 1.5 s 的判定逻辑本身是真跑过的。

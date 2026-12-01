@@ -23,7 +23,7 @@
 | `static uint16_t home_tile_x(uint8_t index)` | `gui_home.c:55` | `10 + (index%4)*76`，列起点 10/86/162/238 |
 | `static uint16_t home_tile_y(uint8_t index)` | `gui_home.c:59` | `50 + (index/4)*93`，第 1 行 y=50、第 2 行 y=143 |
 | `static void home_draw_tile(uint8_t index, bool focused)` | `gui_home.c:64` | **局部刷新**一张卡片：先用 `GUI_COL_BG` 擦掉 `(x-3,y-3)`~`(x+62,y+84)` 整块（含焦点框外扩区，防止残影），再 `lcd_draw_image` 画 56×56 图标、`Gui_TextCenter` 画标签（`y+64`，焦点时主题蓝、否则次级灰），focused 时再画 2px 主题蓝圆角焦点框 |
-| `static void home_draw(void)` | `gui_home.c:83` | 整屏重绘：`Gui_Clear` → 标题 "XM Power Kit"（y=5，`ui_title`，标题蓝）→ 分隔线 y=34 → 循环 `home_draw_tile` |
+| `static void home_draw(void)` | `gui_home.c:83` | 整屏重绘：`Gui_Clear` → 标题 "XM Power Kit"（y=5，`ui_title`，标题蓝）→ 分隔线 y=34 → 循环 `home_draw_tile` |（P0-07 起：若 `Init_WarnFlags` 非零，标题右侧 `gui_home.c:91` 再画一个黄色 `!`）
 | `static void home_activate(void)` | `gui_home.c:95` | 按当前卡片动作分派：SETTINGS → `Gui_Navigate(&gui_screen_settings)`；ABOUT → `Gui_Navigate(&gui_screen_about)`；APP → `osMessageQueuePut(AppSwitchQueueHandle, &app, 0, 10)`（10 tick 超时） |
 | `static void home_move(int8_t delta)` | `gui_home.c:115` | 焦点环形移动（`+delta` 后按 8 取模并处理负数），只重画旧卡与新卡两张；无变化直接返回 |
 | `static void home_on_key(GuiKey_t key)` | `gui_home.c:131` | UP/LEFT→-1，DOWN/RIGHT→+1，ENTER→`home_activate`，BACK→空操作（首页不响应返回） |

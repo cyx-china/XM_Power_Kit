@@ -41,8 +41,8 @@
 19. **`Start_InitTask` 的优先级是 `osPriorityRealtime7`**（`Core/Src/freertos.c:64`–`68`）；`SerialCoreTask` 是 `Realtime1`（`freertos.c:155`–`159`）；`LcdFlushTask` 是 `High1`（`freertos.c:78`–`82`）——渲染必须高于所有 APP，否则界面被拖死。
 20. **`LcdFlushTask` 是唯一的屏幕输出者**：任何页面都只能通过 `lcd_draw_*`（`UserCode/Task/LcdFlushTask.c:27`–`31`），不能直接写 ST7789；`DRAW_DATA` 的完成信号 `DrawData_Done_SemHandle` 是计数 1、初值 0（`LcdFlushTask.c:41`–`43`），生产者必须"先清后等"（`lcd_draw_api.c:195`、`209`）。
 21. **I2C1 一把锁管两个器件**：INA226 与 TMP102 合并为一次 `osMutexAcquire`/`Release`（`UserCode/Task/SensorTask.c:66`–`78`）；INA226 的电压/电流**必须两次事务**（`SensorTask.c:69`）。
-22. **PWM 占空比必须按 `ARR` 现算**：`PWM_SetDuty` 用 `(arr+1)*percent/100`（`UserCode/Manager/SwitchManager.c:11`–`17`），头文件明令禁止硬编码 4999（`SwitchManager.h:27`–`28`）；TIM1 CH2 = 背光、CH3 = 风扇，必须在 InitTask 里 `HAL_TIM_PWM_Start`（`InitTask.c:143`、`146`）。
-23. **背光渐变服务在中断上下文**：`PWM_BrightnessService()` 由 TIM6 1 ms 回调调用（`Core/Src/main.c:207`–`211`），只能写静态变量与 CCR，禁止阻塞 API。蜂鸣器 CCR 必须是 `(volume-1)/2`，否则 0 体积会得 32767、三极管常通（`InitTask.c:212`–`224`）。
+22. **PWM 占空比必须按 `ARR` 现算**：`PWM_SetDuty` 用 `(arr+1)*percent/100`（`UserCode/Manager/SwitchManager.c:11`–`17`），头文件明令禁止硬编码 4999（`SwitchManager.h:27`–`28`）；TIM1 CH2 = 背光、CH3 = 风扇，必须在 InitTask 里 `HAL_TIM_PWM_Start`（`InitTask.c:139`、`142`）。
+23. **背光渐变服务在中断上下文**：`PWM_BrightnessService()` 由 TIM6 1 ms 回调调用（`Core/Src/main.c:207`–`211`），只能写静态变量与 CCR，禁止阻塞 API。蜂鸣器 CCR 必须是 `(volume-1)/2`，否则 0 体积会得 32767、三极管常通（`InitTask.c:221`–`233`）。
 24. **`DMM_Switch_Mode` 内含两段 `osDelay(20)`**（`SwitchManager.c:139`、`166`）：不能在中断里、也不能在持锁区间调用；档位切换必须先全部回到 OffState。
 25. **`OSC_Magnify_Ctrl` 必须先清 PC13/14/15 三位再置位**（`SwitchManager.c:78`）；三位编码是模拟开关真值表，不是二进制权重（`SwitchManager.c:81`–`110`）。
 26. **`DpsDc_ON()` 低电平有效、`DpsGnd_ON()` 高电平有效**（`SwitchManager.h:11`–`15`）；`DMM_Switch_Mode` 里同引脚的 OffState 与宏语义相反（`SwitchManager.c:127`）。
@@ -55,7 +55,10 @@
 
 ## 六、休眠与显示语义
 
-30. **`Screen_ShowFlip` 是反语义**：0 = 发 `0x21` 开反色、1 = `0x20` 关（`InitTask.c:229`–`233`，与 `Bootloader/Inc/boot.h:161` 的注释一致）。
+30. **`Screen_ShowFlip` 是反语义**：0 = 发 `0x21` 开反色、1 = `0x20` 关（`InitTask.c:238`–`243`，与 `Bootloader/Inc/boot.h:161` 的注释一致）。
 31. **休眠以 1 ms tick 计**（`configTICK_RATE_HZ = 1000`，`Core/Inc/FreeRTOSConfig.h:74`）；`Screen_Sleeptime == 0` 表示关闭休眠（`SensorTask.c:141`）；改完休眠时间必须调 `Sensor_ResetIdleTimer()`（`gui_settings.c:215`）。
 32. **风扇回差 2 ℃、满速至少比启转高 5 ℃**（`SensorTask.c:89`–`103`），否则会每秒启停或除零。
-33. **IWDG 由 9 个任务的心跳共同喂**（`UserCode/Task/WdtTask.c:176` `wdt_monitor`）：`wdt_deadline_ms[]`（`WdtTask.c:51`）与 `WdtTaskId_t`（`WdtTask.h:18`）顺序强绑定，加心跳源必须同时改三处；`Wdt_Init()` 只能由 `InitTask.c:85` 在所有任务与参数就位后调一次，且监控线程 `osThreadNew` 失败时**不许开狗**（否则 1.5 s 复位循环）；`wdt_report()` 只能传静态缓冲（`CDC_Transmit_FS` 只登记指针，传栈缓冲会把 USB 卡死）；APP_AWG / GUI / LcdFlush / Calibrate 刻意不计入判定（事件驱动或等人操作）。
+33. **IWDG 由 9 个任务的心跳共同喂**（`UserCode/Task/WdtTask.c:176` `wdt_monitor`）：`wdt_deadline_ms[]`（`WdtTask.c:51`）与 `WdtTaskId_t`（`WdtTask.h:18`）顺序强绑定，加心跳源必须同时改三处；`Wdt_Init()` 只能由 `InitTask.c:127` 在所有任务与参数就位后调一次，且监控线程 `osThreadNew` 失败时**不许开狗**（否则 1.5 s 复位循环）；`wdt_report()` 只能传静态缓冲（`CDC_Transmit_FS` 只登记指针，传栈缓冲会把 USB 卡死）；APP_AWG / GUI / LcdFlush / Calibrate 刻意不计入判定（事件驱动或等人操作）。
+34. **初始化分三级，失败处理各不相同**（`UserCode/Task/InitTask.c:83` 起）：**致命**只有外部 Flash 与 FATFS（`Init_Storage`），失败时每 2 s 重试并在错误页轮询按键，按住 1.5 s 调 `NVIC_SystemReset()` 交还 bootloader；**可降级**是 INA226/TMP102/MCP4725×2/用户参数，只置 `Init_WarnFlags` 位（位定义 `UserTask.h:45`–`49`）后继续启动；**只做一次**是 LCD/风扇/按键/编码器。
+35. **应用绝不许自己格式化外部 Flash**：应用要 `0:/font` 下 17 个字库文件（`font.c:23` 起），bootloader 的 `Boot_Storage_Provision()`（`Bootloader/boot_storage.c:43`）只补目录与两个文件，格式化后 GUI 再也画不出字。错误页只能 `NVIC_SystemReset()` 把控制交回 bootloader 的 USB 维护模式。
+36. **初始化致命窗口里按键只能用 `Key_AnyPressed()`**（`Keys.c:21`，直接读 GPIO）：`InitTask` 优先级 `Realtime7` 且用 `HAL_Delay` 忙等，`IndevDetectTask` 的 `Key_Scan` 根本不跑，`KeyEventQueue` 里不会有事件；反过来正常业务不要用 `Key_AnyPressed`（无消抖、不分键）。

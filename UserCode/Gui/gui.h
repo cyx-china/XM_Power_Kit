@@ -37,6 +37,7 @@
 #define GUI_COL_TEXT_SUB     GUI_RGB(170, 170, 170)      // 次级文字
 #define GUI_COL_TEXT_DIM     GUI_RGB(108, 122, 150)      // 分组标题
 #define GUI_COL_OK           GUI_RGB( 34, 197,  94)      // 绿色（开关打开）
+#define GUI_COL_WARN         GUI_RGB(234, 179,   8)      // 黄色（降级运行提示）
 
 /*=============================== 界面字体 ===============================*/
 // 三个字库都由 图片与字体/小工具/字体取模/gen_ui_font.py 生成，放在外部 flash 的 0:/font/

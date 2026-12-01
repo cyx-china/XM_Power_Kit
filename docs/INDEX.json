@@ -12,7 +12,7 @@
   "component_docs": 70,
   "overview_docs": 6,
   "documented_functions": "见 groups[].functions（组件文档函数表条目数）；functions 为按名反查定义位置的完整索引",
-  "constraints_total": 426,
+  "constraints_total": 429,
   "constraints_by_file": {
    "_constraints_bootloader": {
     "bullets": 44,
@@ -47,12 +47,12 @@
     "table_rows": 0
    },
    "_constraints_system": {
-    "bullets": 31,
+    "bullets": 34,
     "table_rows": 0
    }
   },
   "constraints_usage": "constraints_by_file[x].bullets + table_rows = 带 文件:行号 引用的条目数；两种格式只是排版差异。",
-  "functions_lookup_entries": 789
+  "functions_lookup_entries": 794
  },
  "groups": {
   "Bootloader": [
@@ -1767,7 +1767,7 @@
    {
     "doc": "docs/UserCode/Drivers/Keys.md",
     "title": "Keys（Indev_Drivers/Keys.c / Keys.h）",
-    "lines": 60,
+    "lines": 62,
     "functions": [
      {
       "name": "Key_ReadLevel",
@@ -1777,17 +1777,22 @@
      {
       "name": "Key_Init",
       "static": false,
+      "loc": "Keys.c:31"
+     },
+     {
+      "name": "Key_AnyPressed",
+      "static": false,
       "loc": "Keys.c:21"
      },
      {
       "name": "Key_Scan",
       "static": false,
-      "loc": "Keys.c:44"
+      "loc": "Keys.c:54"
      },
      {
       "name": "Key_Reset",
       "static": false,
-      "loc": "Keys.c:137"
+      "loc": "Keys.c:147"
      }
     ],
     "kind": "component"
@@ -2476,7 +2481,7 @@
    {
     "doc": "docs/UserCode/Gui/gui_home.md",
     "title": "gui_home（gui_home.c）",
-    "lines": 73,
+    "lines": 72,
     "functions": [
      {
       "name": "home_tile_x",
@@ -2501,22 +2506,22 @@
      {
       "name": "home_activate",
       "static": true,
-      "loc": "gui_home.c:95"
+      "loc": "gui_home.c:100"
      },
      {
       "name": "home_move",
       "static": true,
-      "loc": "gui_home.c:115"
+      "loc": "gui_home.c:120"
      },
      {
       "name": "home_on_key",
       "static": true,
-      "loc": "gui_home.c:131"
+      "loc": "gui_home.c:136"
      },
      {
       "name": "home_on_enter",
       "static": true,
-      "loc": "gui_home.c:150"
+      "loc": "gui_home.c:155"
      }
     ],
     "kind": "component"
@@ -3131,177 +3136,177 @@
      {
       "name": "formatFloatMessage",
       "static": false,
-      "loc": "DpsCoreTask.c:455"
+      "loc": "DpsCoreTask.c:456"
      },
      {
       "name": "formatTempMessage",
       "static": false,
-      "loc": "DpsCoreTask.c:471"
+      "loc": "DpsCoreTask.c:472"
      },
      {
       "name": "formatOutputMessage",
       "static": false,
-      "loc": "DpsCoreTask.c:484"
+      "loc": "DpsCoreTask.c:485"
      },
      {
       "name": "formatGraphValue",
       "static": true,
-      "loc": "DpsCoreTask.c:497"
+      "loc": "DpsCoreTask.c:498"
      },
      {
       "name": "DPS_UpdateEnergyPeriod",
       "static": true,
-      "loc": "DpsCoreTask.c:512"
+      "loc": "DpsCoreTask.c:513"
      },
      {
       "name": "DPS_Cal_CaptureStart",
       "static": false,
-      "loc": "DpsCoreTask.c:532"
+      "loc": "DpsCoreTask.c:533"
      },
      {
       "name": "DPS_Cal_CaptureStop",
       "static": false,
-      "loc": "DpsCoreTask.c:545"
+      "loc": "DpsCoreTask.c:546"
      },
      {
       "name": "CB_DPS_ADC_ConvCpltCallback",
       "static": false,
-      "loc": "DpsCoreTask.c:562"
+      "loc": "DpsCoreTask.c:563"
      },
      {
       "name": "DPS_ADC_Init",
       "static": false,
-      "loc": "DpsCoreTask.c:1495"
+      "loc": "DpsCoreTask.c:1497"
      },
      {
       "name": "DPS_ADC_DeInit",
       "static": false,
-      "loc": "DpsCoreTask.c:1575"
+      "loc": "DpsCoreTask.c:1577"
      },
      {
       "name": "Dps_ResetOutputAndWriteDac",
       "static": true,
-      "loc": "DpsCoreTask.c:651"
+      "loc": "DpsCoreTask.c:652"
      },
      {
       "name": "Dps_TurnOutputOn",
       "static": true,
-      "loc": "DpsCoreTask.c:677"
+      "loc": "DpsCoreTask.c:678"
      },
      {
       "name": "Dps_TurnOutputOff",
       "static": true,
-      "loc": "DpsCoreTask.c:705"
+      "loc": "DpsCoreTask.c:706"
      },
      {
       "name": "Dps_DrawProtectDialog",
       "static": true,
-      "loc": "DpsCoreTask.c:721"
+      "loc": "DpsCoreTask.c:722"
      },
      {
       "name": "digit_page_handler",
       "static": true,
-      "loc": "DpsCoreTask.c:774"
+      "loc": "DpsCoreTask.c:775"
      },
      {
       "name": "volt_digit_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:873"
+      "loc": "DpsCoreTask.c:874"
      },
      {
       "name": "curr_digit_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:883"
+      "loc": "DpsCoreTask.c:884"
      },
      {
       "name": "apply_quick_set_by_index",
       "static": true,
-      "loc": "DpsCoreTask.c:894"
+      "loc": "DpsCoreTask.c:895"
      },
      {
       "name": "Start_DpsCoreTask",
       "static": false,
-      "loc": "DpsCoreTask.c:921"
+      "loc": "DpsCoreTask.c:922"
      },
      {
       "name": "Start_PIDTask",
       "static": false,
-      "loc": "DpsCoreTask.c:1702"
+      "loc": "DpsCoreTask.c:1704"
      },
      {
       "name": "DrawBar",
       "static": true,
-      "loc": "DpsCoreTask.c:1007"
+      "loc": "DpsCoreTask.c:1009"
      },
      {
       "name": "DrawDpsMainBasicElement",
       "static": true,
-      "loc": "DpsCoreTask.c:1031"
+      "loc": "DpsCoreTask.c:1033"
      },
      {
       "name": "DrawQuickSetPage",
       "static": true,
-      "loc": "DpsCoreTask.c:1125"
+      "loc": "DpsCoreTask.c:1127"
      },
      {
       "name": "DrawGraphPowerChip",
       "static": true,
-      "loc": "DpsCoreTask.c:1756"
+      "loc": "DpsCoreTask.c:1759"
      },
      {
       "name": "DrawDpsGraphPage",
       "static": true,
-      "loc": "DpsCoreTask.c:1798"
+      "loc": "DpsCoreTask.c:1801"
      },
      {
       "name": "UpdateStatusBarInfo",
       "static": true,
-      "loc": "DpsCoreTask.c:1181"
+      "loc": "DpsCoreTask.c:1183"
      },
      {
       "name": "UpdateLableValues",
       "static": true,
-      "loc": "DpsCoreTask.c:1203"
+      "loc": "DpsCoreTask.c:1205"
      },
      {
       "name": "dps_main_page_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1255"
+      "loc": "DpsCoreTask.c:1257"
      },
      {
       "name": "quick_menu_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1351"
+      "loc": "DpsCoreTask.c:1353"
      },
      {
       "name": "dps_graph_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1853"
+      "loc": "DpsCoreTask.c:1856"
      },
      {
       "name": "dps_main_page_refresh_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1927"
+      "loc": "DpsCoreTask.c:1930"
      },
      {
       "name": "dsp_graph_page_refresh_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1954"
+      "loc": "DpsCoreTask.c:1957"
      },
      {
       "name": "dps_digit_page_refresh_handler",
       "static": false,
-      "loc": "DpsCoreTask.c:1980"
+      "loc": "DpsCoreTask.c:1983"
      },
      {
       "name": "Suspend_DpsCoreTask",
       "static": false,
-      "loc": "DpsCoreTask.c:1596"
+      "loc": "DpsCoreTask.c:1598"
      },
      {
       "name": "Resume_DpsCoreTask",
       "static": false,
-      "loc": "DpsCoreTask.c:1624"
+      "loc": "DpsCoreTask.c:1626"
      }
     ],
     "kind": "component"
@@ -3445,192 +3450,192 @@
      {
       "name": "Start_DsoCoreTask",
       "static": false,
-      "loc": "DsoCoreTask.c:336"
+      "loc": "DsoCoreTask.c:337"
      },
      {
       "name": "Dso_StartCapture",
       "static": true,
-      "loc": "DsoCoreTask.c:261"
+      "loc": "DsoCoreTask.c:262"
      },
      {
       "name": "Dso_RestartAcquisition",
       "static": true,
-      "loc": "DsoCoreTask.c:295"
+      "loc": "DsoCoreTask.c:296"
      },
      {
       "name": "Dso_ResumeRunning",
       "static": true,
-      "loc": "DsoCoreTask.c:319"
+      "loc": "DsoCoreTask.c:320"
      },
      {
       "name": "Suspend_DsoCoreTask",
       "static": false,
-      "loc": "DsoCoreTask.c:1353"
+      "loc": "DsoCoreTask.c:1355"
      },
      {
       "name": "Resume_DsoCoreTask",
       "static": false,
-      "loc": "DsoCoreTask.c:1370"
+      "loc": "DsoCoreTask.c:1372"
      },
      {
       "name": "CB_Trigger_CaptureCallback",
       "static": false,
-      "loc": "DsoCoreTask.c:167"
+      "loc": "DsoCoreTask.c:168"
      },
      {
       "name": "CB_DSO_TIM11_UpdateCallback",
       "static": false,
-      "loc": "DsoCoreTask.c:182"
+      "loc": "DsoCoreTask.c:183"
      },
      {
       "name": "CB_ADC_HalfConvCplt",
       "static": false,
-      "loc": "DsoCoreTask.c:193"
+      "loc": "DsoCoreTask.c:194"
      },
      {
       "name": "CB_DSO_ADC_ConvCplt",
       "static": false,
-      "loc": "DsoCoreTask.c:212"
+      "loc": "DsoCoreTask.c:213"
      },
      {
       "name": "dso_dma_cplt_cb",
       "static": true,
-      "loc": "DsoCoreTask.c:234"
+      "loc": "DsoCoreTask.c:235"
      },
      {
       "name": "dso_dma_half_cb",
       "static": true,
-      "loc": "DsoCoreTask.c:239"
+      "loc": "DsoCoreTask.c:240"
      },
      {
       "name": "dso_dma_error_cb",
       "static": true,
-      "loc": "DsoCoreTask.c:244"
+      "loc": "DsoCoreTask.c:245"
      },
      {
       "name": "dso_dma_bind_callbacks",
       "static": true,
-      "loc": "DsoCoreTask.c:249"
+      "loc": "DsoCoreTask.c:250"
      },
      {
       "name": "TriggerHandler",
       "static": true,
-      "loc": "DsoCoreTask.c:650"
+      "loc": "DsoCoreTask.c:652"
      },
      {
       "name": "TriggerVoltage_Set",
       "static": false,
-      "loc": "DsoCoreTask.c:668"
+      "loc": "DsoCoreTask.c:670"
      },
      {
       "name": "Software_Trigger_FineTune",
       "static": true,
-      "loc": "DsoCoreTask.c:698"
+      "loc": "DsoCoreTask.c:700"
      },
      {
       "name": "SortRawSamplesToBuffer",
       "static": true,
-      "loc": "DsoCoreTask.c:834"
+      "loc": "DsoCoreTask.c:836"
      },
      {
       "name": "CatmullRomInterp",
       "static": true,
-      "loc": "DsoCoreTask.c:871"
+      "loc": "DsoCoreTask.c:873"
      },
      {
       "name": "ApplyStretchToBuffer",
       "static": true,
-      "loc": "DsoCoreTask.c:911"
+      "loc": "DsoCoreTask.c:913"
      },
      {
       "name": "Current_Original_Offset",
       "static": true,
-      "loc": "DsoCoreTask.c:893"
+      "loc": "DsoCoreTask.c:895"
      },
      {
       "name": "DSO_BuildShowBuffer",
       "static": false,
-      "loc": "DsoCoreTask.c:973"
+      "loc": "DsoCoreTask.c:975"
      },
      {
       "name": "Calculate_WaveParas",
       "static": true,
-      "loc": "DsoCoreTask.c:1010"
+      "loc": "DsoCoreTask.c:1012"
      },
      {
       "name": "DrawDsoMainBasicElement",
       "static": true,
-      "loc": "DsoCoreTask.c:449"
+      "loc": "DsoCoreTask.c:451"
      },
      {
       "name": "Refresh_DSO_Waveform",
       "static": true,
-      "loc": "DsoCoreTask.c:488"
+      "loc": "DsoCoreTask.c:490"
      },
      {
       "name": "Refresh_WaveInfo",
       "static": false,
-      "loc": "DsoCoreTask.c:621"
+      "loc": "DsoCoreTask.c:623"
      },
      {
       "name": "format_frequency",
       "static": true,
-      "loc": "DsoCoreTask.c:1054"
+      "loc": "DsoCoreTask.c:1056"
      },
      {
       "name": "format_percentage",
       "static": true,
-      "loc": "DsoCoreTask.c:1083"
+      "loc": "DsoCoreTask.c:1085"
      },
      {
       "name": "format_voltage",
       "static": true,
-      "loc": "DsoCoreTask.c:1110"
+      "loc": "DsoCoreTask.c:1112"
      },
      {
       "name": "Calculat_ZoomFactors",
       "static": true,
-      "loc": "DsoCoreTask.c:765"
+      "loc": "DsoCoreTask.c:767"
      },
      {
       "name": "Div_Set",
       "static": false,
-      "loc": "DsoCoreTask.c:790"
+      "loc": "DsoCoreTask.c:792"
      },
      {
       "name": "TimeBase_Set",
       "static": false,
-      "loc": "DsoCoreTask.c:795"
+      "loc": "DsoCoreTask.c:797"
      },
      {
       "name": "DSO_ADC_SetMulti",
       "static": false,
-      "loc": "DsoCoreTask.c:1169"
+      "loc": "DsoCoreTask.c:1171"
      },
      {
       "name": "dso_adc_config",
       "static": true,
-      "loc": "DsoCoreTask.c:1179"
+      "loc": "DsoCoreTask.c:1181"
      },
      {
       "name": "DSO_ADC_Init",
       "static": false,
-      "loc": "DsoCoreTask.c:1255"
+      "loc": "DsoCoreTask.c:1257"
      },
      {
       "name": "DSO_ADC_DeInit",
       "static": false,
-      "loc": "DsoCoreTask.c:1328"
+      "loc": "DsoCoreTask.c:1330"
      },
      {
       "name": "dso_main_page_handler",
       "static": true,
-      "loc": "DsoCoreTask.c:1472"
+      "loc": "DsoCoreTask.c:1474"
      },
      {
       "name": "dso_setting_page_handler",
       "static": true,
-      "loc": "DsoCoreTask.c:1571"
+      "loc": "DsoCoreTask.c:1573"
      }
     ],
     "kind": "component"
@@ -3751,22 +3756,22 @@
      {
       "name": "Start_IndevDetectTask",
       "static": false,
-      "loc": "IndevDetectTask.c:32"
+      "loc": "IndevDetectTask.c:33"
      },
      {
       "name": "StartBeezer",
       "static": false,
-      "loc": "IndevDetectTask.c:75"
+      "loc": "IndevDetectTask.c:77"
      },
      {
       "name": "Suspend_IndevDetectTask",
       "static": false,
-      "loc": "IndevDetectTask.c:81"
+      "loc": "IndevDetectTask.c:83"
      },
      {
       "name": "Resume_IndevDetectTask",
       "static": false,
-      "loc": "IndevDetectTask.c:87"
+      "loc": "IndevDetectTask.c:89"
      }
     ],
     "kind": "component"
@@ -3774,17 +3779,37 @@
    {
     "doc": "docs/UserCode/Task/InitTask.md",
     "title": "InitTask（InitTask.c / UserTask.h）",
-    "lines": 85,
+    "lines": 73,
     "functions": [
      {
       "name": "Start_InitTask",
       "static": false,
-      "loc": "InitTask.c:61"
+      "loc": "InitTask.c:83"
      },
      {
-      "name": "Sys_Init",
+      "name": "Init_Periph_Once",
       "static": true,
-      "loc": "InitTask.c:159"
+      "loc": "InitTask.c:134"
+     },
+     {
+      "name": "Init_Storage",
+      "static": true,
+      "loc": "InitTask.c:150"
+     },
+     {
+      "name": "Init_Devices",
+      "static": true,
+      "loc": "InitTask.c:176"
+     },
+     {
+      "name": "Init_Draw_Status",
+      "static": true,
+      "loc": "InitTask.c:252"
+     },
+     {
+      "name": "Init_Fatal_Wait",
+      "static": true,
+      "loc": "InitTask.c:299"
      }
     ],
     "kind": "component"
@@ -4079,32 +4104,32 @@
      {
       "name": "Start_SensorTask",
       "static": false,
-      "loc": "SensorTask.c:55"
+      "loc": "SensorTask.c:56"
      },
      {
       "name": "Fan_GetDutyCycle",
       "static": true,
-      "loc": "SensorTask.c:92"
+      "loc": "SensorTask.c:94"
      },
      {
       "name": "FAN_Regulation",
       "static": true,
-      "loc": "SensorTask.c:133"
+      "loc": "SensorTask.c:135"
      },
      {
       "name": "SleepingProcess",
       "static": true,
-      "loc": "SensorTask.c:138"
+      "loc": "SensorTask.c:140"
      },
      {
       "name": "Sensor_ResetIdleTimer",
       "static": false,
-      "loc": "SensorTask.c:151"
+      "loc": "SensorTask.c:153"
      },
      {
       "name": "WakeUp",
       "static": false,
-      "loc": "SensorTask.c:155"
+      "loc": "SensorTask.c:157"
      }
     ],
     "kind": "component"
@@ -4117,47 +4142,47 @@
      {
       "name": "Serial_ReplyStatus",
       "static": true,
-      "loc": "SerialCoreTask.c:37"
+      "loc": "SerialCoreTask.c:38"
      },
      {
       "name": "bt_cfg_load",
       "static": true,
-      "loc": "SerialCoreTask.c:43"
+      "loc": "SerialCoreTask.c:44"
      },
      {
       "name": "bt_cfg_save",
       "static": true,
-      "loc": "SerialCoreTask.c:65"
+      "loc": "SerialCoreTask.c:66"
      },
      {
       "name": "Serial_HandleSysInfo",
       "static": true,
-      "loc": "SerialCoreTask.c:82"
+      "loc": "SerialCoreTask.c:83"
      },
      {
       "name": "Serial_HandleParam",
       "static": true,
-      "loc": "SerialCoreTask.c:112"
+      "loc": "SerialCoreTask.c:113"
      },
      {
       "name": "Serial_Handle",
       "static": true,
-      "loc": "SerialCoreTask.c:145"
+      "loc": "SerialCoreTask.c:146"
      },
      {
       "name": "Serial_RebootIfPending",
       "static": true,
-      "loc": "SerialCoreTask.c:223"
+      "loc": "SerialCoreTask.c:224"
      },
      {
       "name": "Serial_Init",
       "static": false,
-      "loc": "SerialCoreTask.c:232"
+      "loc": "SerialCoreTask.c:233"
      },
      {
       "name": "Start_SerialCoreTask",
       "static": false,
-      "loc": "SerialCoreTask.c:237"
+      "loc": "SerialCoreTask.c:238"
      }
     ],
     "kind": "component"
@@ -4436,7 +4461,7 @@
  "functions": {
   "AWG_Calibrate_Enter": "AWG_Calibrate.c:19",
   "AppListType": "UserTask.h:107",
-  "ApplyStretchToBuffer": "DsoCoreTask.c:911",
+  "ApplyStretchToBuffer": "DsoCoreTask.c:913",
   "Apply_Hanning_Window": "fft.c:90",
   "AwgCal_Origin_Edit_handler": "AWG_Calibrate.c:137",
   "AwgCal_Origin_Main_handler": "AWG_Calibrate.c:87",
@@ -4507,14 +4532,14 @@
   "Boot_Usb_Read": "boot_usb.c:142",
   "Boot_Usb_Send": "boot_usb.c:154",
   "BusFault_Handler": "boot_it.c:67",
-  "CB_ADC_HalfConvCplt": "DsoCoreTask.c:193",
+  "CB_ADC_HalfConvCplt": "DsoCoreTask.c:194",
   "CB_DMM_ADC_ConvCpltCallback": "APP/DmmCoreTask.c:1041",
-  "CB_DPS_ADC_ConvCpltCallback": "DpsCoreTask.c:562",
-  "CB_DSO_ADC_ConvCplt": "DsoCoreTask.c:212",
+  "CB_DPS_ADC_ConvCpltCallback": "DpsCoreTask.c:563",
+  "CB_DSO_ADC_ConvCplt": "DsoCoreTask.c:213",
   "CB_DSO_CAL_ADC_ConvCplt": "DSO_Calibrate.c:438",
-  "CB_DSO_TIM11_UpdateCallback": "DsoCoreTask.c:182",
+  "CB_DSO_TIM11_UpdateCallback": "DsoCoreTask.c:183",
   "CB_LCD_FSMC_TransmitCpltCallback": "ST7789.c:94",
-  "CB_Trigger_CaptureCallback": "DsoCoreTask.c:167",
+  "CB_Trigger_CaptureCallback": "DsoCoreTask.c:168",
   "CDC_Control_FS": "boot_usb.c:61",
   "CDC_DeInit_FS": "boot_usb.c:55",
   "CDC_Init_FS": "boot_usb.c:44",
@@ -4531,14 +4556,14 @@
   "CLEAR_SCREEN": "LcdFlushTask.c:60",
   "Cal_SaveParamsChecked": "CalCommon.c:12",
   "Cal_ShowMessage": "CalCommon.c:6",
-  "Calculat_ZoomFactors": "DsoCoreTask.c:765",
+  "Calculat_ZoomFactors": "DsoCoreTask.c:767",
   "CalculateActualGain": "DSO_Calibrate.c:327",
-  "Calculate_WaveParas": "DsoCoreTask.c:1010",
+  "Calculate_WaveParas": "DsoCoreTask.c:1012",
   "CalibrateSingleGainStep": "DSO_Calibrate.c:338",
   "CalibrateSingleStep": "DSO_Calibrate.c:156",
   "Calibrate_ReturnToMain": "CalibrateTask.c:193",
-  "CatmullRomInterp": "DsoCoreTask.c:871",
-  "Current_Original_Offset": "DsoCoreTask.c:893",
+  "CatmullRomInterp": "DsoCoreTask.c:873",
+  "Current_Original_Offset": "DsoCoreTask.c:895",
   "DIN_Medium32x48": "font.c:501",
   "DIN_Medium32x50": "font.c:19",
   "DMA1_Stream1_IRQHandler": "SerialLink.c:161",
@@ -4557,14 +4582,14 @@
   "DMM_Switch_Mode": "SwitchManager.c:122",
   "DMM_V_Calibrate_Enter": "DMM_V_Calibrate.c:390",
   "DMM_V_Calibrate_Refresh": "DMM_V_Calibrate.c:72",
-  "DPS_ADC_DeInit": "DpsCoreTask.c:1575",
-  "DPS_ADC_Init": "DpsCoreTask.c:1495",
-  "DPS_Cal_CaptureStart": "DpsCoreTask.c:532",
-  "DPS_Cal_CaptureStop": "DpsCoreTask.c:545",
+  "DPS_ADC_DeInit": "DpsCoreTask.c:1577",
+  "DPS_ADC_Init": "DpsCoreTask.c:1497",
+  "DPS_Cal_CaptureStart": "DpsCoreTask.c:533",
+  "DPS_Cal_CaptureStop": "DpsCoreTask.c:546",
   "DPS_Calibrate_Enter": "DPS_Calibrate.c:132",
   "DPS_Calibrate_Refresh": "DPS_Calibrate.c:152",
-  "DPS_GetEnergy": "DpsCoreTask.c:215",
-  "DPS_UpdateEnergyPeriod": "DpsCoreTask.c:512",
+  "DPS_GetEnergy": "DpsCoreTask.c:216",
+  "DPS_UpdateEnergyPeriod": "DpsCoreTask.c:513",
   "DRAW_CIRCLE": "LcdFlushTask.c:85",
   "DRAW_DATA": "LcdFlushTask.c:104",
   "DRAW_DOTTED_LINE": "LcdFlushTask.c:70",
@@ -4576,13 +4601,13 @@
   "DRAW_RECT": "LcdFlushTask.c:75",
   "DRAW_ROUND_RECT": "LcdFlushTask.c:80",
   "DRAW_STRING": "LcdFlushTask.c:98",
-  "DSO_ADC_DeInit": "DsoCoreTask.c:1328",
-  "DSO_ADC_Init": "DsoCoreTask.c:1255",
-  "DSO_ADC_SetMulti": "DsoCoreTask.c:1169",
-  "DSO_BuildShowBuffer": "DsoCoreTask.c:973",
+  "DSO_ADC_DeInit": "DsoCoreTask.c:1330",
+  "DSO_ADC_Init": "DsoCoreTask.c:1257",
+  "DSO_ADC_SetMulti": "DsoCoreTask.c:1171",
+  "DSO_BuildShowBuffer": "DsoCoreTask.c:975",
   "DSO_Calibrate_Enter": "DSO_Calibrate.c:83",
   "DSO_Calibrate_Refresh": "DSO_Calibrate.c:70",
-  "Div_Set": "DsoCoreTask.c:790",
+  "Div_Set": "DsoCoreTask.c:792",
   "DmmACal_Coefficient_Edit_handler": "DMM_A_Calibrate.c:263",
   "DmmACal_Coefficient_Main_handler": "DMM_A_Calibrate.c:213",
   "DmmACal_Origin_Edit_handler": "DMM_A_Calibrate.c:187",
@@ -4624,40 +4649,40 @@
   "DpsSafety_Disarm": "DpsSafety.c:97",
   "DpsSafety_Reset": "DpsSafety.c:104",
   "DpsSafety_SetScanMode": "DpsSafety.c:88",
-  "Dps_DrawProtectDialog": "DpsCoreTask.c:721",
-  "Dps_ResetOutputAndWriteDac": "DpsCoreTask.c:651",
-  "Dps_TurnOutputOff": "DpsCoreTask.c:705",
-  "Dps_TurnOutputOn": "DpsCoreTask.c:677",
+  "Dps_DrawProtectDialog": "DpsCoreTask.c:722",
+  "Dps_ResetOutputAndWriteDac": "DpsCoreTask.c:652",
+  "Dps_TurnOutputOff": "DpsCoreTask.c:706",
+  "Dps_TurnOutputOn": "DpsCoreTask.c:678",
   "DrawAwgCalibratePage": "AWG_Calibrate.c:54",
   "DrawAwgMainBasicElement": "APP/AwgTask.c:280",
-  "DrawBar": "DpsCoreTask.c:1007",
+  "DrawBar": "DpsCoreTask.c:1009",
   "DrawCalMainBasicElement": "CalibrateTask.c:108",
   "DrawDmmACalibratePage": "DMM_A_Calibrate.c:29",
   "DrawDmmMainBasicElement": "APP/DmmCoreTask.c:294",
   "DrawDmmRCalibratePage": "DMM_R_Calibrate.c:84",
   "DrawDmmVCalibratePage": "DMM_V_Calibrate.c:31",
   "DrawDpsCalibratePage": "DPS_Calibrate.c:833",
-  "DrawDpsGraphPage": "DpsCoreTask.c:1798",
-  "DrawDpsMainBasicElement": "DpsCoreTask.c:1031",
+  "DrawDpsGraphPage": "DpsCoreTask.c:1801",
+  "DrawDpsMainBasicElement": "DpsCoreTask.c:1033",
   "DrawDsoCalibratePage": "DSO_Calibrate.c:102",
-  "DrawDsoMainBasicElement": "DsoCoreTask.c:449",
-  "DrawGraphPowerChip": "DpsCoreTask.c:1756",
+  "DrawDsoMainBasicElement": "DsoCoreTask.c:451",
+  "DrawGraphPowerChip": "DpsCoreTask.c:1759",
   "DrawIndiccateBox": "APP/AwgTask.c:410",
   "DrawLeftColumn": "APP/AwgTask.c:354",
-  "DrawQuickSetPage": "DpsCoreTask.c:1125",
+  "DrawQuickSetPage": "DpsCoreTask.c:1127",
   "DrawWavePreview": "APP/AwgTask.c:394",
-  "Draw_TrigEdge": "DsoCoreTask.c:431",
+  "Draw_TrigEdge": "DsoCoreTask.c:433",
   "DsoCal_Divider_Main_handler": "DSO_Calibrate.c:249",
   "DsoCal_Magnify_Main_handler": "DSO_Calibrate.c:376",
   "DsoCal_Origin_Main_handler": "DSO_Calibrate.c:201",
-  "Dso_RestartAcquisition": "DsoCoreTask.c:295",
-  "Dso_ResumeRunning": "DsoCoreTask.c:319",
-  "Dso_StartCapture": "DsoCoreTask.c:261",
+  "Dso_RestartAcquisition": "DsoCoreTask.c:296",
+  "Dso_ResumeRunning": "DsoCoreTask.c:320",
+  "Dso_StartCapture": "DsoCoreTask.c:262",
   "EncoderButton_Scan": "Encoder.c:69",
   "Encoder_Init": "Encoder.c:199",
   "Encoder_Scan": "Encoder.c:204",
   "Error_Handler": "boot_usb.c:38",
-  "FAN_Regulation": "SensorTask.c:133",
+  "FAN_Regulation": "SensorTask.c:135",
   "FFT_Base2": "fft.c:30",
   "FLASH_Enable4ByteAddr": "Flash.c:274",
   "FLASH_EraseChip": "Flash.c:553",
@@ -4678,14 +4703,14 @@
   "FLASH_WritePage": "Flash.c:575",
   "FLASH_WritePage_3B": "Flash.c:310",
   "FLASH_WritePage_4B": "Flash.c:373",
-  "Fan_GetDutyCycle": "SensorTask.c:92",
+  "Fan_GetDutyCycle": "SensorTask.c:94",
   "FileService_GetCapacity": "FileService.c:115",
   "FileService_Handle": "FileService.c:429",
   "FileService_InvalidateGfx": "FileService.c:100",
-  "FormatFloatWithHundredth": "DmmCoreTask.c:367",
-  "FormatFloatWithTenThousandth": "DmmCoreTask.c:349",
-  "FormatFloatWithThousandth": "DmmCoreTask.c:331",
-  "FormatFloatWithTwoDigits": "DmmCoreTask.c:385",
+  "FormatFloatWithHundredth": "DmmCoreTask.c:369",
+  "FormatFloatWithTenThousandth": "DmmCoreTask.c:351",
+  "FormatFloatWithThousandth": "DmmCoreTask.c:333",
+  "FormatFloatWithTwoDigits": "DmmCoreTask.c:387",
   "GFX_CacheInvalidateDone": "graphics.c:933",
   "GFX_ClearScreen": "graphics.c:155",
   "GFX_DrawCircle": "graphics.c:516",
@@ -4737,14 +4762,20 @@
   "INA226_ReadPower": "INA226_Driver.c:162",
   "INA226_ReadRegister": "INA226_Driver.c:194",
   "INA226_ReadShuntVoltage": "INA226_Driver.c:130",
+  "Init_Devices": "InitTask.c:176",
+  "Init_Draw_Status": "InitTask.c:252",
+  "Init_Fatal_Wait": "InitTask.c:299",
+  "Init_Periph_Once": "InitTask.c:134",
+  "Init_Storage": "InitTask.c:150",
   "JetBrainsMono10x14": "font.c:574",
   "JetBrainsMono14x18": "font.c:147",
   "JetBrainsMono16x22": "font.c:73",
   "KaiTi16x20": "font.c:176",
-  "Key_Init": "Keys.c:21",
+  "Key_AnyPressed": "Keys.c:21",
+  "Key_Init": "Keys.c:31",
   "Key_ReadLevel": "Keys.c:10",
-  "Key_Reset": "Keys.c:137",
-  "Key_Scan": "Keys.c:44",
+  "Key_Reset": "Keys.c:147",
+  "Key_Scan": "Keys.c:54",
   "LCD_Clear": "ST7789.c:239",
   "LCD_FLUSH_DMA": "ST7789.c:84",
   "LCD_FillWindow": "graphics.c:131",
@@ -4791,22 +4822,22 @@
   "Process_Default_Data": "UserDefineManage.c:761",
   "Quadratic_Interpolation": "fft.c:119",
   "Refresh_Curerrent": "APP/DmmCoreTask.c:623",
-  "Refresh_DSO_Waveform": "DsoCoreTask.c:488",
+  "Refresh_DSO_Waveform": "DsoCoreTask.c:490",
   "Refresh_Diode": "APP/DmmCoreTask.c:709",
   "Refresh_DpsCal_Display_Voltage": "DPS_Calibrate.c:827",
   "Refresh_DpsCal_Origin_Current": "DPS_Calibrate.c:821",
   "Refresh_DpsCal_Origin_Voltage": "DPS_Calibrate.c:815",
   "Refresh_Resistance": "APP/DmmCoreTask.c:657",
   "Refresh_Voltage": "APP/DmmCoreTask.c:589",
-  "Refresh_WaveInfo": "DsoCoreTask.c:621",
+  "Refresh_WaveInfo": "DsoCoreTask.c:623",
   "ResumeTask": "PageSelectTask.c:86",
   "Resume_AwgTask": "APP/AwgTask.c:819",
   "Resume_CalibrateTask": "CalibrateTask.c:209",
   "Resume_DmmTask": "APP/DmmCoreTask.c:1107",
-  "Resume_DpsCoreTask": "DpsCoreTask.c:1624",
-  "Resume_DsoCoreTask": "DsoCoreTask.c:1370",
+  "Resume_DpsCoreTask": "DpsCoreTask.c:1626",
+  "Resume_DsoCoreTask": "DsoCoreTask.c:1372",
   "Resume_GuiTask": "gui_task.c:97",
-  "Resume_IndevDetectTask": "IndevDetectTask.c:87",
+  "Resume_IndevDetectTask": "IndevDetectTask.c:89",
   "Resume_PdTask": "APP/PdTask.c:437",
   "SPI_RecvByte": "Flash.c:103",
   "SPI_RecvBytes": "Flash.c:112",
@@ -4815,7 +4846,7 @@
   "SPI_SendBytes": "Flash.c:108",
   "SPI_SendData": "Flash.c:142",
   "ScreenMatrix20x28": "font.c:95",
-  "Sensor_ResetIdleTimer": "SensorTask.c:151",
+  "Sensor_ResetIdleTimer": "SensorTask.c:153",
   "SerialLink_GetBtBaud": "SerialLink.c:208",
   "SerialLink_Init": "SerialLink.c:229",
   "SerialLink_Send": "SerialLink.c:236",
@@ -4823,59 +4854,58 @@
   "SerialLink_UsbRx": "SerialLink.c:54",
   "SerialProto_Feed": "SerialProto.c:93",
   "SerialProto_Send": "SerialProto.c:191",
-  "Serial_Handle": "SerialCoreTask.c:145",
-  "Serial_HandleParam": "SerialCoreTask.c:112",
-  "Serial_HandleSysInfo": "SerialCoreTask.c:82",
-  "Serial_Init": "SerialCoreTask.c:232",
-  "Serial_RebootIfPending": "SerialCoreTask.c:223",
-  "Serial_ReplyStatus": "SerialCoreTask.c:37",
+  "Serial_Handle": "SerialCoreTask.c:146",
+  "Serial_HandleParam": "SerialCoreTask.c:113",
+  "Serial_HandleSysInfo": "SerialCoreTask.c:83",
+  "Serial_Init": "SerialCoreTask.c:233",
+  "Serial_RebootIfPending": "SerialCoreTask.c:224",
+  "Serial_ReplyStatus": "SerialCoreTask.c:38",
   "SetDACVoltage": "DSO_Calibrate.c:323",
   "SetTargetCurrent": "PID.c:100",
   "SetTargetVoltage": "PID.c:86",
-  "SleepingProcess": "SensorTask.c:138",
-  "Software_Trigger_FineTune": "DsoCoreTask.c:698",
-  "SortRawSamplesToBuffer": "DsoCoreTask.c:834",
-  "StartBeezer": "IndevDetectTask.c:75",
+  "SleepingProcess": "SensorTask.c:140",
+  "Software_Trigger_FineTune": "DsoCoreTask.c:700",
+  "SortRawSamplesToBuffer": "DsoCoreTask.c:836",
+  "StartBeezer": "IndevDetectTask.c:77",
   "Start_AwgTask": "APP/AwgTask.c:791",
   "Start_CalibrateTask": "CalibrateTask.c:170",
   "Start_DmmCoreTask": "APP/DmmCoreTask.c:129",
-  "Start_DpsCoreTask": "DpsCoreTask.c:921",
-  "Start_DsoCoreTask": "DsoCoreTask.c:336",
+  "Start_DpsCoreTask": "DpsCoreTask.c:922",
+  "Start_DsoCoreTask": "DsoCoreTask.c:337",
   "Start_GuiTask": "gui_task.c:70",
-  "Start_IndevDetectTask": "IndevDetectTask.c:32",
-  "Start_InitTask": "InitTask.c:61",
+  "Start_IndevDetectTask": "IndevDetectTask.c:33",
+  "Start_InitTask": "InitTask.c:83",
   "Start_LcdFlushTask": "LcdFlushTask.c:36",
-  "Start_PIDTask": "DpsCoreTask.c:1702",
+  "Start_PIDTask": "DpsCoreTask.c:1704",
   "Start_PageSelectTask": "PageSelectTask.c:34",
   "Start_PdTask": "APP/PdTask.c:400",
-  "Start_SensorTask": "SensorTask.c:55",
-  "Start_SerialCoreTask": "SerialCoreTask.c:237",
+  "Start_SensorTask": "SensorTask.c:56",
+  "Start_SerialCoreTask": "SerialCoreTask.c:238",
   "Stay_Forever": "boot_main.c:146",
   "SuspendTask": "PageSelectTask.c:72",
   "Suspend_AwgTask": "APP/AwgTask.c:809",
   "Suspend_CalibrateTask": "CalibrateTask.c:203",
   "Suspend_DmmTask": "APP/DmmCoreTask.c:1167",
-  "Suspend_DpsCoreTask": "DpsCoreTask.c:1596",
-  "Suspend_DsoCoreTask": "DsoCoreTask.c:1353",
+  "Suspend_DpsCoreTask": "DpsCoreTask.c:1598",
+  "Suspend_DsoCoreTask": "DsoCoreTask.c:1355",
   "Suspend_GuiTask": "gui_task.c:92",
-  "Suspend_IndevDetectTask": "IndevDetectTask.c:81",
+  "Suspend_IndevDetectTask": "IndevDetectTask.c:83",
   "Suspend_PdTask": "APP/PdTask.c:432",
   "SysTick_Handler": "boot_it.c:52",
-  "Sys_Init": "InitTask.c:159",
   "TMP102_Init": "TMP102.c:35",
   "TMP102_IsReady": "TMP102.c:29",
   "TMP102_ReadRegs": "TMP102.c:5",
   "TMP102_ReadTemperature": "TMP102.c:54",
   "TMP102_WriteRegs": "TMP102.c:17",
-  "TimeBase_Set": "DsoCoreTask.c:795",
+  "TimeBase_Set": "DsoCoreTask.c:797",
   "Triangle_Direction_e": "UserTask.h:95",
-  "TriggerHandler": "DsoCoreTask.c:650",
-  "TriggerVoltage_Set": "DsoCoreTask.c:668",
+  "TriggerHandler": "DsoCoreTask.c:652",
+  "TriggerVoltage_Set": "DsoCoreTask.c:670",
   "USART3_IRQHandler": "SerialLink.c:250",
   "Ui_Show": "boot_main.c:133",
-  "UpdateGraphOutputValues": "DpsCoreTask.c:1777",
-  "UpdateLableValues": "DpsCoreTask.c:1203",
-  "UpdateStatusBarInfo": "DpsCoreTask.c:1181",
+  "UpdateGraphOutputValues": "DpsCoreTask.c:1780",
+  "UpdateLableValues": "DpsCoreTask.c:1205",
+  "UpdateStatusBarInfo": "DpsCoreTask.c:1183",
   "UsageFault_Handler": "boot_it.c:72",
   "UserParam_GetRepairCount": "UserDefineManage.c:627",
   "UserParam_IsDefault": "UserDefineManage.c:877",
@@ -4889,7 +4919,7 @@
   "UserParam_SaveAllValues_NoLock": "UserDefineManage.c:740",
   "UserParam_UpdateSingle": "UserDefineManage.c:823",
   "UserParam_UpdateSingle_NoLock": "UserDefineManage.c:685",
-  "WakeUp": "SensorTask.c:155",
+  "WakeUp": "SensorTask.c:157",
   "WaveGen_ApplyDacSwap": "wave_generator.c:642",
   "WaveGen_CommonInit": "wave_generator.c:73",
   "WaveGen_DC": "wave_generator.c:411",
@@ -4917,7 +4947,7 @@
   "amp_digit_handler": "APP/AwgTask.c:766",
   "app_image_size": "OtaService.c:84",
   "append_padded_uint": "format.c:13",
-  "apply_quick_set_by_index": "DpsCoreTask.c:894",
+  "apply_quick_set_by_index": "DpsCoreTask.c:895",
   "awg_cal_handler": "AWG_Calibrate.c:49",
   "awg_digit_handler": "APP/AwgTask.c:697",
   "awg_main_page_handler": "APP/AwgTask.c:467",
@@ -4925,8 +4955,8 @@
   "axis_update": "DpsGraph.c:185",
   "bias_digit_handler": "APP/AwgTask.c:771",
   "boot_fsmc_init": "boot_lcd.c:89",
-  "bt_cfg_load": "SerialCoreTask.c:43",
-  "bt_cfg_save": "SerialCoreTask.c:65",
+  "bt_cfg_load": "SerialCoreTask.c:44",
+  "bt_cfg_save": "SerialCoreTask.c:66",
   "bt_feed_abs": "SerialLink.c:80",
   "bt_rx_drain": "SerialLink.c:123",
   "bt_rx_drain_ndtr": "SerialLink.c:97",
@@ -4949,7 +4979,7 @@
   "counters_clear": "DpsSafety.c:47",
   "crc_init": "OtaService.c:56",
   "crc_update": "OtaService.c:70",
-  "curr_digit_handler": "DpsCoreTask.c:883",
+  "curr_digit_handler": "DpsCoreTask.c:884",
   "dac_swap_on": "wave_generator.c:165",
   "default": "LcdFlushTask.c:118",
   "diag_build": "gui_diag.c:82",
@@ -4958,7 +4988,7 @@
   "diag_on_enter": "gui_diag.c:167",
   "diag_on_key": "gui_diag.c:154",
   "diag_probe_i2c": "gui_diag.c:42",
-  "digit_page_handler": "DpsCoreTask.c:774",
+  "digit_page_handler": "DpsCoreTask.c:775",
   "dmm_a_cal_handler": "DMM_A_Calibrate.c:118",
   "dmm_clear_data_area": "APP/DmmCoreTask.c:400",
   "dmm_common_page_handler": "APP/DmmCoreTask.c:835",
@@ -4975,22 +5005,22 @@
   "dmm_take_text": "APP/DmmCoreTask.c:450",
   "dmm_v_cal_handler": "DMM_V_Calibrate.c:114",
   "dps_cal_handler": "DPS_Calibrate.c:156",
-  "dps_digit_page_refresh_handler": "DpsCoreTask.c:1980",
-  "dps_graph_handler": "DpsCoreTask.c:1853",
-  "dps_main_page_handler": "DpsCoreTask.c:1255",
-  "dps_main_page_refresh_handler": "DpsCoreTask.c:1927",
+  "dps_digit_page_refresh_handler": "DpsCoreTask.c:1983",
+  "dps_graph_handler": "DpsCoreTask.c:1856",
+  "dps_main_page_handler": "DpsCoreTask.c:1257",
+  "dps_main_page_refresh_handler": "DpsCoreTask.c:1930",
   "draw_label": "DpsGraph.c:299",
   "draw_row": "boot_ui.c:167",
   "draw_value_tag": "DpsGraph.c:328",
-  "dso_adc_config": "DsoCoreTask.c:1179",
+  "dso_adc_config": "DsoCoreTask.c:1181",
   "dso_cal_handler": "DSO_Calibrate.c:76",
-  "dso_dma_bind_callbacks": "DsoCoreTask.c:249",
-  "dso_dma_cplt_cb": "DsoCoreTask.c:234",
-  "dso_dma_error_cb": "DsoCoreTask.c:244",
-  "dso_dma_half_cb": "DsoCoreTask.c:239",
-  "dso_main_page_handler": "DsoCoreTask.c:1472",
-  "dso_setting_page_handler": "DsoCoreTask.c:1571",
-  "dsp_graph_page_refresh_handler": "DpsCoreTask.c:1954",
+  "dso_dma_bind_callbacks": "DsoCoreTask.c:250",
+  "dso_dma_cplt_cb": "DsoCoreTask.c:235",
+  "dso_dma_error_cb": "DsoCoreTask.c:245",
+  "dso_dma_half_cb": "DsoCoreTask.c:240",
+  "dso_main_page_handler": "DsoCoreTask.c:1474",
+  "dso_setting_page_handler": "DsoCoreTask.c:1573",
+  "dsp_graph_page_refresh_handler": "DpsCoreTask.c:1957",
   "duty_digit_handler": "APP/AwgTask.c:761",
   "fast_fill_uint16": "graphics.c:113",
   "find_char_index": "graphics.c:732",
@@ -5002,13 +5032,13 @@
   "fmt_percent_u8": "format.c:343",
   "font_load_file": "boot_font.c:77",
   "font_use": "boot_font.c:51",
-  "formatFloatMessage": "DpsCoreTask.c:455",
-  "formatGraphValue": "DpsCoreTask.c:497",
-  "formatOutputMessage": "DpsCoreTask.c:484",
-  "formatTempMessage": "DpsCoreTask.c:471",
-  "format_frequency": "DsoCoreTask.c:1054",
-  "format_percentage": "DsoCoreTask.c:1083",
-  "format_voltage": "DsoCoreTask.c:1110",
+  "formatFloatMessage": "DpsCoreTask.c:456",
+  "formatGraphValue": "DpsCoreTask.c:498",
+  "formatOutputMessage": "DpsCoreTask.c:485",
+  "formatTempMessage": "DpsCoreTask.c:472",
+  "format_frequency": "DsoCoreTask.c:1056",
+  "format_percentage": "DsoCoreTask.c:1085",
+  "format_voltage": "DsoCoreTask.c:1112",
   "freq_digit_handler": "APP/AwgTask.c:756",
   "fs_delete": "FileService.c:313",
   "fs_info": "FileService.c:416",
@@ -5034,12 +5064,12 @@
   "gui_key_ignored": "gui_task.c:26",
   "handle": "boot_proto.c:146",
   "head_from_file": "OtaService.c:120",
-  "home_activate": "gui_home.c:95",
+  "home_activate": "gui_home.c:100",
   "home_draw": "gui_home.c:83",
   "home_draw_tile": "gui_home.c:64",
-  "home_move": "gui_home.c:115",
-  "home_on_enter": "gui_home.c:150",
-  "home_on_key": "gui_home.c:131",
+  "home_move": "gui_home.c:120",
+  "home_on_enter": "gui_home.c:155",
+  "home_on_key": "gui_home.c:136",
   "home_tile_x": "gui_home.c:55",
   "home_tile_y": "gui_home.c:59",
   "i2c_config": "boot_i2c.c:19",
@@ -5131,7 +5161,7 @@
   "program": "boot_ota.c:94",
   "proto_crc16": "SerialProto.c:64",
   "proto_drop_first": "SerialProto.c:83",
-  "quick_menu_handler": "DpsCoreTask.c:1351",
+  "quick_menu_handler": "DpsCoreTask.c:1353",
   "rd16": "boot_font.c:40",
   "rd32": "boot_font.c:45",
   "read_bootok": "boot_ota.c:34",
@@ -5196,7 +5226,7 @@
   "value_to_y": "DpsGraph.c:278",
   "ver_char": "boot_img.c:52",
   "ver_feed": "boot_img.c:59",
-  "volt_digit_handler": "DpsCoreTask.c:873",
+  "volt_digit_handler": "DpsCoreTask.c:874",
   "voltage_to_dac": "PID.c:29",
   "wait_ready": "boot_flash.c:89",
   "wavegen_apply_bias": "wave_generator.c:173",

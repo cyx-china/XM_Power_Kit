@@ -1,6 +1,6 @@
 # Keys（Indev_Drivers/Keys.c / Keys.h）
 
-> 组件文档 | 代码行数：204 | 最后核对：`bd51f29`
+> 组件文档 | 代码行数：149 | 最后核对：`bd51f29`
 
 ## 一、总作用
 
@@ -23,15 +23,17 @@
 | `Key_Init(void)` | 函数 | `Keys.h:58` | 配置上拉输入并清零状态 |
 | `Key_Scan(void)` | 函数 | `Keys.h:59` | 10ms 调用一次，扫描全部按键 |
 | `Key_Reset(void)` | 函数 | `Keys.h:60` | 等价于 `Key_Init()` |
+| `Key_AnyPressed(void)` | 函数 | `Keys.h:61` | 直接读 5 个键的原始电平（不消抖、不产生事件、不入队），任意一个按下返回 1；供 InitTask 错误页与初始化期使用 |
 
 ## 三、函数表
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
 | `static Key_ReadLevel(IndevTypeDef key)` | `Keys.c:10` | 按 key 映射引脚并返回 1=按下：MODE=PB12、UP=PB13、DOWN=PB14、SET=PB15、PWR=PE4（低电平有效）；其它（含 `KEY_ENCODER`）返回 0 |
-| `Key_Init(void)` | `Keys.c:21` | 把 PB12~PB15、PE4 强制重新配置为 `GPIO_MODE_INPUT + GPIO_PULLUP`（覆盖 CubeMX 的 `GPIO_NOPULL`），并清零 `keys[]` |
-| `Key_Scan(void)` | `Keys.c:44` | 对 5 个键逐个：电平与 `last_level` 相同则 `press_cnt++`（按下）或清零（释放）；`press_cnt>=DEBOUNCE_CYCLES` 后进入状态机——IDLE→PRESSED 时清零计数重新数，到 `LONG_PRESS_CYCLES` 发 `KEY_EVENT_LONG_PRESS`，之后每 `LONG_HOLD_INTERVAL` 发 `KEY_EVENT_LONG_HOLD`；释放时若仍在 PRESSED 且未到长按阈值则发 `KEY_EVENT_CLICK`。**每次入队后都调用 `WakeUp()`** |
-| `Key_Reset(void)` | `Keys.c:137` | 直接 `Key_Init()` |
+| `Key_Init(void)` | `Keys.c:31` | 把 PB12~PB15、PE4 强制重新配置为 `GPIO_MODE_INPUT + GPIO_PULLUP`（覆盖 CubeMX 的 `GPIO_NOPULL`），并清零 `keys[]` |
+| `Key_AnyPressed(void)` | `Keys.c:21` | 依次 `Key_ReadLevel((IndevTypeDef)i)`（i < KEY_NUM），命中即返回 1。不消抖、不写 keys[]、不产生事件，只给需要「现在有没有人按键」的场合用 |
+| `Key_Scan(void)` | `Keys.c:54` | 对 5 个键逐个：电平与 `last_level` 相同则 `press_cnt++`（按下）或清零（释放）；`press_cnt>=DEBOUNCE_CYCLES` 后进入状态机——IDLE→PRESSED 时清零计数重新数，到 `LONG_PRESS_CYCLES` 发 `KEY_EVENT_LONG_PRESS`，之后每 `LONG_HOLD_INTERVAL` 发 `KEY_EVENT_LONG_HOLD`；释放时若仍在 PRESSED 且未到长按阈值则发 `KEY_EVENT_CLICK`。**每次入队后都调用 `WakeUp()`** |
+| `Key_Reset(void)` | `Keys.c:147` | 直接 `Key_Init()` |
 
 ## 四、依赖关系
 
@@ -52,6 +54,7 @@
 - **`WakeUp()` 在每一次事件入队后调用**（包括长按连发），会重置休眠计时并可能点亮屏幕；需注意长按时设备不会进入睡眠。
 - **PWR 键（PE4）在上述代码中没有关机动作**：`Key_Scan` 只产生事件，实际电源管理在消费方（`gui_task`/SensorTask），改按键行为要去那里。
 
+- **`Key_AnyPressed` 绕过状态机**（`Keys.c:21`）：读的是 GPIO 瞬时电平，没有 `DEBOUNCE_CYCLES` 消抖、也不消费 `KeyEventQueue`。只能在 `Key_Scan` 跑不起来的场合用（`InitTask` 的致命错误页），正常业务请继续用事件队列；同时按下多个键只返回 1，不区分是哪个键。
 ## 六、待确认
 
 - `CLICK_MAX_CYCLES`（`Keys.h:53`）与注释"<300ms 算单击"在 `Key_Scan` 中并未使用，可能是历史遗留。

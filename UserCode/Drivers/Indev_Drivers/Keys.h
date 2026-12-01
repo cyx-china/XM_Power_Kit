@@ -58,6 +58,7 @@ typedef struct {
 void Key_Init(void);
 void Key_Scan(void);                // 10ms 调用一次
 void Key_Reset(void);
+uint8_t Key_AnyPressed(void);   // 任意键按下（读电平，不消抖）给错误页用
 
 extern KeyStruct_t keys[KEY_NUM];
 

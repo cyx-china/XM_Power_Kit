@@ -35,8 +35,8 @@ CubeMX 生成的 `Core/Src/*.c` 会被 `XM_Power_Kit_V7.ioc` 重新生成覆盖�
    → 检查 `0:/ota` 下的 `FW.BIN`/`PREV.BIN`/`REQ.BIN`/`BOOTOK.BIN` 状态机 → 跳转应用。详见 [Bootloader 总览](Bootloader/_OVERVIEW.md)。
    上电时**按住任意键**停在维护模式（只走 USB CDC），8 秒倒计时后仍会尝试进入。
 2. **应用**（`0x08010000`）：`main.c` 第一句 `SCB->VTOR = 0x08010000U`（必须在 `HAL_Init()` 前）→ HAL/时钟/外设 →
-   `MX_FREERTOS_Init()` 在 `osKernelStart()` 前创建全部 14 个任务（第 15 个 wdtMonitor 在 InitTask 末尾由 Wdt_Init() 建，P0-05） → `InitTask` 完成 FATFS 挂载、`Ota_BootConfirm()`、
-   字库加载、外设与参数初始化后退场。详见 [InitTask](UserCode/Task/InitTask.md)。
+   `MX_FREERTOS_Init()` 在 `osKernelStart()` 前创建全部 14 个任务（第 15 个 wdtMonitor 在 InitTask 末尾由 Wdt_Init() 建，P0-05） → `InitTask` 分级初始化（P0-07）：
+   LCD/按键/编码器 → **致命**的 Flash+FATFS（失败每 2 s 重试，错误页按住任意键 1.5 s 复位回 bootloader 维护模式）→ **可降级的** INA226/TMP102/MCP4725×2/参数（只置 `Init_WarnFlags` 位，主界面黄色 `!`）→ `Ota_BootConfirm()` → `Serial_Init()` → `Wdt_Init()` 后放行 PageSelectTask 并自删。详见 [InitTask](UserCode/Task/InitTask.md)。
 3. `PageSelectTask` 接替 `InitTask` 成为调度中枢，按 `AppSwitchQueue` 切换当前 APP。
 
 ## 四、任务与唤醒关系（15 个，栈单位是 word）
