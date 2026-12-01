@@ -12,6 +12,7 @@
 | P0-01 | ADC 时钟使能顺序错误 + 重配前未复位句柄（DPS / DMM / DSO 三处） | DPS / DMM / DSO / Core | 已修复·已上板验证（DPS 入页配置正确） | 2026-11-30 ~ 12-01 |
 | P0-16 | AWG 波形库负向钳位是死代码 | AWG / Algorithm | 已修复·上板对照（本平台无可观测差异，属 UB/告警清理） | 2026-12-01 |
 | P0-15 | DSO 软件触发微调的循环上界是魔法数字 | DSO | 已修复·已上板自检（边界统计） | 2026-12-01 |
+| P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（等 bootloader 批量验证） | 2026-12-01 |
 
 ---
 
@@ -372,4 +373,102 @@ static int16_t Software_Trigger_FineTune(const uint8_t* buffer, uint16_t len, Ed
 - **未做**：进 DSO 界面用肉眼确认触发位置是否对齐。本机无实体按键输入手段，只能证明"下标不越界"，不能证明"波形看起来对"。
 - 构建时 `DsoCoreTask.h:11` 有一条 `-Woverflow` 告警：`unsigned conversion from 'int' to 'EdgeType_e' changes value from '601' to '89'`。这是宏 `DSO_ShowBuffer_Deep 601` 被某个 `EdgeType_e` 形参接收导致的（历史遗留的弱类型写法），与本次改动无关，但会挡住 P2-40 的 `-Werror`，需要单独处理。
 - `center = 300` 仍与 `DSO_BuildShowBuffer()` 的"触发点在第 300 点"约定耦合：如果以后改前触发深度（`DSO_PreTrigger_Deep`），这里必须同步，否则微调会围着一个错的中心搜索。
+
+---
+
+## P0-13 bootloader 应答缓冲区 513B 与协议上限 512B 不一致
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-13
+- **状态**：代码已修复，应用与 bootloader 均编译通过，**未上板**（见第 4 节：bootloader 需先备份再烧，和 P0-08/09/10/11/12 一起做一次批量上板）
+- **涉及文件**：`Bootloader/boot_proto.c`（唯一改动文件）
+
+### 1. 问题
+
+`reply()` 里是 `static uint8_t out[PROTO_MAX_PAYLOAD + 1U]`（513 字节），发送长度是 `len + 1`（状态码 + 数据）。而 `SerialProto_Send()` 的入口检查是：
+
+```c
+if ((uint32_t)link >= (uint32_t)LINK_NUM || len > PROTO_MAX_PAYLOAD) {
+    return;                                  // 静默丢弃，没有返回值
+}
+```
+
+`PROTO_MAX_PAYLOAD = 512`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:44`），所以：
+
+- 数据 `len = 511` → 负载 512 → 正常发出；
+- 数据 `len = 512` → 负载 513 → `Send` 直接 return，**帧根本没出去，上位机只能等到超时**。
+
+`out` 被声明成 513 字节这件事本身就说明"允许 513 字节负载"的假设还留在代码里。
+
+### 2. 现在为什么还没炸，以及为什么仍然要修
+
+当前唯一可能产生大应答的是 `FileService_Handle()` 的 `fs_read`：
+
+- `FS_CHUNK_MAX = 432U`（`SerialCoreTask.h:48`），应答 = 2 字节实际长度 + 432 字节数据 = 434；
+- 再 +1 状态码 = 435 ≤ 512，所以**实际链路跑不到 513**。
+
+也就是说这是一条**潜在缺陷**：一旦有人为了提速把 `FS_CHUNK_MAX` 提到 510 以上（哪怕只是改一个常量），满帧应答就会开始被静默丢弃，而现象是"偶发超时、复位一下又好"，几乎无法定位。这类"静默丢弃"必须在有边界的地方显式挡掉。
+
+### 3. 改动
+
+```c
+/* 一帧的负载 = 1 字节状态码 + 数据，总长不能超过 PROTO_MAX_PAYLOAD(512) */
+#define BOOT_RSP_DATA_MAX   (PROTO_MAX_PAYLOAD - 1U)
+
+/* FS 应答 = 2 字节实际长度 + FS_CHUNK_MAX 字节数据，再加 1 字节状态码必须放得下 */
+_Static_assert((FS_CHUNK_MAX + 3U) <= PROTO_MAX_PAYLOAD,
+               "FS response exceeds one frame payload (P0-13)");
+
+static void reply(uint8_t cmd, uint8_t seq, uint8_t status, const uint8_t *data, uint16_t len)
+{
+    static uint8_t out[PROTO_MAX_PAYLOAD];      /* 513 -> 512，与实际可发长度一致 */
+
+    if (len > BOOT_RSP_DATA_MAX)
+    {
+        /* 放不进一帧：回一个明确的错误码，而不是让 Send 静默丢帧 */
+        out[0] = ST_E_PARAM;
+        (void)SerialProto_Send(LINK_USB, cmd, seq, out, 1U);
+        return;
+    }
+
+    out[0] = status;
+    if ((len > 0U) && (data != NULL))
+    {
+        memcpy(&out[1], data, (size_t)len);      /* 原来的逐字节循环改成 memcpy */
+    }
+    (void)SerialProto_Send(LINK_USB, cmd, seq, out, (uint16_t)(len + 1U));
+}
+```
+
+三点：
+
+1. `out` 从 513 收到 512，和"一帧最多 512 字节负载"对齐；
+2. 超长时**回 `ST_E_PARAM` 而不是静默丢帧**——上位机能立刻看到错误码，排障不再靠猜；
+3. 加了 `_Static_assert`，把"FS 应答必须塞得进一帧"变成**编译期**约束：以后谁调大 `FS_CHUNK_MAX` 超过 509，bootloader 直接编不过，而不是运行时静默丢包。
+
+### 4. 为什么这次没有上板
+
+这条改动只在 bootloader 里生效，要验证就必须重烧 `0x08000000`。而本机芯片里的 bootloader **并不是仓库构建出来的那一份**（P0-01 排查时对比过：`0x08000000` 起前 4KB 就与 `build/Release/Bootloader/XM_Power_Kit_Boot.bin` 不同，来源未知），直接烧会覆盖掉一个无法复原的镜像。
+
+所以决定：**先把 P0-08/09/10/11/12/13 这六项 bootloader 改动全部做完，再一次性做备份 + 烧写 + 验证**：
+
+1. `dump_image` 备份 `0x08000000` 起 48KB（bootloader）与 `0x0800C000` 起 16KB（OTA 状态）；
+2. 备份外部 Flash 上的 `0:/uparam.bin`（串口 `CMD_FS_READ`）；
+3. 烧新 bootloader，验证维护模式（`CMD_SYS_INFO` 特性位）与正常启动；
+4. 任何异常都用第 1、2 步的备份回滚。
+
+在备份完成之前，这一项的状态记为"已修复·未上板"。
+
+### 5. 构建
+
+| 目标 | text | data | bss | 结果 |
+|---|---|---|---|---|
+| `XM_Power_Kit.elf`（应用） | 173312 | 33540 | 72568 | 与本项前一致（boot_proto.c 不进应用） |
+| `XM_Power_Kit_Boot.elf` | 43556 | 464 | 39392 | 48KB 区内共 44020 B，余量 5132 B |
+
+`_Static_assert` 通过（`FS_CHUNK_MAX + 3 = 435 ≤ 512`）。
+
+### 6. 遗留
+
+- **上板验证未做**（计划同上）。验收标准：构造 512 字节数据调用 `reply()` 时，上位机收到 `ST_E_PARAM`（而不是超时）；正常 `FS_READ`（≤434 字节数据）行为不变。
+- **应用侧有同型问题**：`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:33-38` 也是 `s_rsp[PROTO_MAX_PAYLOAD]` + `SerialProto_Send(..., s_rsp, data_len + 1U)`，没有 `data_len + 1 ≤ 512` 的检查。当前 `FileService`（434）与 `Ota_Handle`（小应答）都到不了 512，所以同样只是潜在缺陷；**本次未改应用侧**（P0-13 只点了 bootloader），建议随 P1 的协议层整理一起加同一个守卫。
 

@@ -20,18 +20,34 @@
 
 static uint8_t s_rsp[PROTO_MAX_PAYLOAD];
 
+/* 一帧的负载 = 1 字节状态码 + 数据，总长不能超过 PROTO_MAX_PAYLOAD(512)，
+   所以 reply() 能带的数据最多 511 字节（P0-13）。
+   原来的 out[PROTO_MAX_PAYLOAD + 1U] 允许 len+1 == 513，而 SerialProto_Send()
+   只在 len > PROTO_MAX_PAYLOAD 时静默 return，于是满 512 字节的数据被悄悄丢掉，
+   上位机只能看到超时，排障时没有任何线索。现在显式挡在 reply() 里。 */
+#define BOOT_RSP_DATA_MAX   (PROTO_MAX_PAYLOAD - 1U)
+
+/* FS 应答 = 2 字节实际长度 + FS_CHUNK_MAX 字节数据，再加 1 字节状态码必须放得下 */
+_Static_assert((FS_CHUNK_MAX + 3U) <= PROTO_MAX_PAYLOAD,
+               "FS response exceeds one frame payload (P0-13)");
+
 /* ---------------------------- 发送 ---------------------------- */
 static void reply(uint8_t cmd, uint8_t seq, uint8_t status, const uint8_t *data, uint16_t len)
 {
-    static uint8_t out[PROTO_MAX_PAYLOAD + 1U];
+    static uint8_t out[PROTO_MAX_PAYLOAD];
+
+    if (len > BOOT_RSP_DATA_MAX)
+    {
+        /* 放不进一帧：回一个明确的错误码，而不是让 Send 静默丢帧 */
+        out[0] = ST_E_PARAM;
+        (void)SerialProto_Send(LINK_USB, cmd, seq, out, 1U);
+        return;
+    }
 
     out[0] = status;
     if ((len > 0U) && (data != NULL))
     {
-        for (uint16_t i = 0U; i < len; i++)
-        {
-            out[1U + i] = data[i];
-        }
+        memcpy(&out[1], data, (size_t)len);
     }
 
     (void)SerialProto_Send(LINK_USB, cmd, seq, out, (uint16_t)(len + 1U));
