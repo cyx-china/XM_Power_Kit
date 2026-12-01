@@ -58,8 +58,8 @@
 - **`Boot_Item_Set` 只改数据不刷屏**：若在 `Boot_SelfTest_Run` 之后忘了调 `Boot_SelfTest_Paint`，屏上会保留旧的"等待"状态。当前流程是"先 Paint 再 Run 再 Paint"。
 - **配置项只要文件存在就算通过**：不校验内容长度、不校验 62 个参数是否可读。文件被截断或内容错乱时自检依然绿，真正的读取失败要到应用里才暴露。
 - **传感器项影响"全部通过"但不影响跳转**：三个器件缺一个，界面显示红字，但设备仍会正常引导应用。二者是独立策略，见 [_OVERVIEW](_OVERVIEW.md)。
-- **自检会写 Flash**：第 3 项在文件系统不可用时会触发格式化，第 4 项在 `uparam.bin` 缺失时会创建文件——**自检不是只读操作**。断电发生在自检中途可能留下半格式化的卷。
-- **`0:/uparam.bin` 缺失会让每次开机都停在 8 秒倒计时**：应用自 P0-03 起改用 `0:/uparam.a` / `0:/uparam.b` 双槽，但本项仍只认这个裸文件。应用侧已把它当兼容镜像，每次落盘同步、启动时按内容补写（`param_write_mirror` / `param_mirror_sync`，见 `docs/_constraints_system.md` 第 37 条）。若设备里烧的是更老的 bootloader（还会要求 `0:/uparam.ck` CRC 旁文件、`0:/uparam.bak` 备份），本项对 P0-03 之后的应用**永远失败**——用仓库 `build/Release/Bootloader/XM_Power_Kit_Boot.hex`（44020 B）重烧 `0x08000000` 即可。
+- **自检会写 Flash**：第 4 项在 `uparam.bin` 缺失时会创建文件——**自检不是只读操作**。格式化不在这里做：它由 [boot_main](boot_main.md) 第 6 段在挂载前决定（P0-08 起只有「卷里没有文件系统」才自动格式化），自检只把 `did_format` 结果画出来。
+- **`0:/uparam.bin` 缺失会让每次开机都停在 8 秒倒计时**：应用自 P0-03 起改用 `0:/uparam.a` / `0:/uparam.b` 双槽，但本项仍只认这个裸文件。应用侧已把它当兼容镜像，每次落盘同步、启动时按内容补写（`param_write_mirror` / `param_mirror_sync`，见 `docs/_constraints_system.md` 第 37 条）。若设备里烧的是更老的 bootloader（还会要求 `0:/uparam.ck` CRC 旁文件、`0:/uparam.bak` 备份），本项对 P0-03 之后的应用**永远失败**——用仓库 `build/Release/Bootloader/XM_Power_Kit_Boot.hex`（P0-08 后 44844 B）重烧 `0x08000000` 即可。
 
 ## 六、待确认
 

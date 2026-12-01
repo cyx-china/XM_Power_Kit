@@ -38,7 +38,9 @@
 
 - [ ] **`uparam.bin` 存在即绝不覆盖**：里面有 62 个参数的整机标定值；bootloader 只在文件缺失时才用默认值创建 —— `boot_storage.c:69`
 - [ ] **字库只在缺失或大小不符时重写**：它是只读资源可以覆盖，但判定条件是"大小"而非内容，换字体而总字数不变时不会生效 —— `boot_storage.c:60`
-- [ ] **格式化会抹掉全部文件**：包括 `uparam.bin` 与 `0:/ota` 下的记录；只在挂载失败或 `BOOT_FORCE_FORMAT` 时才允许 —— `boot_main.c:245`、`Inc/boot.h:27`
+- [ ] **格式化会抹掉全部文件**：包括 `uparam.bin`、21 个应用字库、29 张图片与 `0:/ota` 下的记录 —— `boot_main.c:281`、`Inc/boot.h:27`
+- [ ] **自动格式化只能由 `Boot_Fs_MountEx() == BOOT_FS_RESULT_NO_FILESYSTEM` 触发**：`FR_DISK_ERR`/`FR_NOT_READY`/`FR_TIMEOUT` 一律进错误页，等人按住按键 3 秒；只判 `!fs_ok` 就格式化会在 SPI 抖动时清空整卷（HOTFIX-01 事故） —— `boot_main.c:281-328`、`boot_fs.c:165-188`
+- [ ] **`Boot_Fs_MountEx` 失败必须先 `f_mount(NULL, "0:", 0)` 卸卷**再返回：半挂载的卷对象会让下一次 `f_mount` 假成功 —— `boot_fs.c:182`
 - [ ] **参数文件必须是 248 字节、62 个参数**：与 `UserParamType_t` 逐字段对齐；结构体加字段会让 bootloader 读到的屏参错位 —— `Inc/boot_param_default.h:19`
 
 ## 六、显示与字库

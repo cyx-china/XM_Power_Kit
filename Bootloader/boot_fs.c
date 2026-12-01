@@ -156,21 +156,34 @@ bool Boot_Fs_Format(void)
 }
 
 /* ============================ 挂载 ============================ */
+/**
+ * @brief  挂载并把失败原因分成三档（P0-08）
+ * @note   FR_NO_FILESYSTEM 才说明"卷里没有可识别的文件系统"；
+ *         FR_DISK_ERR / FR_NOT_READY / FR_TIMEOUT 等是 I/O 问题，绝不能据此格式化。
+ *         失败时先卸卷，避免 FATFS 里留下半挂载的卷对象挡住后面的重试。
+ */
+boot_fs_result_e Boot_Fs_MountEx(void)
+{
+    DIR     dir;
+    FRESULT fr;
+
+    fr = f_mount(&s_fs, "0:", 1);
+    if (fr == FR_OK)
+    {
+        /* 真正读一次根目录，确认 FAT 与外部 Flash 都可用 */
+        fr = f_opendir(&dir, "0:/");
+        if (fr == FR_OK)
+        {
+            f_closedir(&dir);
+            return BOOT_FS_RESULT_OK;
+        }
+    }
+
+    (void) f_mount(NULL, "0:", 0);
+    return (fr == FR_NO_FILESYSTEM) ? BOOT_FS_RESULT_NO_FILESYSTEM : BOOT_FS_RESULT_IO_ERROR;
+}
+
 bool Boot_Fs_Mount(void)
 {
-    DIR dir;
-
-    if (f_mount(&s_fs, "0:", 1) != FR_OK)
-    {
-        return false;
-    }
-
-    /* 真正读一次根目录，确认 FAT 和外部 Flash 都可用 */
-    if (f_opendir(&dir, "0:/") != FR_OK)
-    {
-        return false;
-    }
-    f_closedir(&dir);
-
-    return true;
+    return Boot_Fs_MountEx() == BOOT_FS_RESULT_OK;
 }

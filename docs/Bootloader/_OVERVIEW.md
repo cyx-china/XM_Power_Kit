@@ -33,26 +33,26 @@ XM_Power_Kit_V7 的 bootloader 是一个**无操作系统、无动态内存**的
 
 ## 三、上电完整流程
 
-入口在 `boot_main.c:204`，以下判定括号内为行号。
+入口在 `boot_main.c:205`，以下判定括号内为行号。
 
-1. **点背光**（`boot_main.c:210`）：`Boot_Lcd_Backlight(true)` 只写 GPIO，不依赖时钟与 HAL，上电几微秒就有光。
-2. **`HAL_Init`**（`boot_main.c:212`）→ `g_boot_stage = 1` → **时钟**（`boot_main.c:215`）：HSE 8MHz 经 PLL(M=4, N=144) 得 168MHz，APB1 /4 = 42MHz、APB2 /2 = 84MHz，与主固件一致。PLL 或时钟配置失败 → `Boot_Panic(1)`。
-3. **`g_boot_stage = 2`：GPIO、按键、CRC**（`boot_main.c:218-222`）：PC0 指示灯与五个按键（PB12~15、PE4，上拉输入）配好。
-4. **`g_boot_stage = 3`：LCD**（`boot_main.c:225`）：FSMC 与 ST7789 初始化，结果记入 `s_lcd_ok`（当前实现恒为真，见 [boot_lcd](boot_lcd.md)）。
-5. **`g_boot_stage = 4`：外部 Flash**（`boot_main.c:228`）：JEDEC → 软复位 → 按容量选 3 字节或 4 字节地址模式；失败则 `flash_ok = false`。
-6. **字库与屏幕基线**（`boot_main.c:232-247`）：外部字库优先、内嵌兜底；补发反显（面板默认不反显而应用默认反显，不补就是白底青字）；背光 PWM 50%；整屏清黑。**正常启动全程不出图**。
-7. **`g_boot_stage = 5`：文件系统**（`boot_main.c:250-269`）：`flash_ok && Boot_Fs_Mount()`；**挂载失败就现场格式化**，格式化前先 `Ui_Show()` 把自检表亮出来，别让操作员面对黑屏。编译开关 `BOOT_FORCE_FORMAT=1` 时无条件格式化（一次性工具固件）。
-8. **出厂文件**（`boot_main.c:272-281`）：`Boot_Storage_Provision()` 补四个目录、补字库（大小不符即重写）、**仅在缺失时**创建 `uparam.bin`。
-9. **按用户参数修正屏幕**（`boot_main.c:284-301`）：反色跟随 `Screen_ShowFlip`（为 0 开反显）；方向跟随 `Screen_Rotate180` 与 `Screen_FlipHorizontal`；若之前已出过图，按新设置重画。
-10. **静默自检**（`boot_main.c:304-311`）：`Boot_SelfTest_Run(fs_ok, did_format, prov)` 六项，只记录不额外画屏。
-11. **工具固件的终点**（`boot_main.c:313-321`，仅 `BOOT_FORCE_FORMAT`）：画自检表与提示后 `Stay_Forever()`，方便上位机传字库与固件。
-12. **上电按住任意键 → 维护模式**（`boot_main.c:326-338`）：30ms 去抖后二次确认，直接 `Stay_Forever()`，**跳过 OTA 与应用**。这是应用起不来时唯一的自救入口。
-13. **`g_boot_stage = 6`：OTA 决策**（`boot_main.c:341-345`）：`Boot_Ota_Boot()`，见下方分支表。
-14. **重新判定应用**（`boot_main.c:348-349`）：搬运可能刚换了固件，重算 `Boot_App_Valid()` 并更新自检第 6 项。
-15. **`g_boot_stage = 7`：三条收尾分支**（`boot_main.c:353-390`）：
+1. **点背光**（`boot_main.c:209`）：`Boot_Lcd_Backlight(true)` 只写 GPIO，不依赖时钟与 HAL，上电几微秒就有光。
+2. **`HAL_Init`**（`boot_main.c:211`）→ `g_boot_stage = 1` → **时钟**（`boot_main.c:213`）：HSE 8MHz 经 PLL(M=4, N=144) 得 168MHz，APB1 /4 = 42MHz、APB2 /2 = 84MHz，与主固件一致。PLL 或时钟配置失败 → `Boot_Panic(1)`。
+3. **`g_boot_stage = 2`：GPIO、按键、CRC**（`boot_main.c:215-219`）：PC0 指示灯与五个按键（PB12~15、PE4，上拉输入）配好。
+4. **`g_boot_stage = 3`：LCD**（`boot_main.c:221`）：FSMC 与 ST7789 初始化，结果记入 `s_lcd_ok`（当前实现恒为真，见 [boot_lcd](boot_lcd.md)）。
+5. **`g_boot_stage = 4`：外部 Flash**（`boot_main.c:224`）：JEDEC → 软复位 → 按容量选 3 字节或 4 字节地址模式；失败则 `flash_ok = false`。
+6. **字库与屏幕基线**（`boot_main.c:229-242`）：外部字库优先、内嵌兜底；补发反显（面板默认不反显而应用默认反显，不补就是白底青字）；背光 PWM 50%；整屏清黑。**正常启动全程不出图**。
+7. **`g_boot_stage = 5`：文件系统**（`boot_main.c:244-328`）：`Boot_Fs_MountEx()` 给出三档结果。**只有 `BOOT_FS_RESULT_NO_FILESYSTEM`（真空白卷）才现场格式化**，格式化前先 `Ui_Show()` 把自检表亮出来；`BOOT_FS_RESULT_IO_ERROR`（接触不良、读错、超时）**绝不格式化**，进错误页等人按住任意键 3 秒。编译开关 `BOOT_FORCE_FORMAT=1` 时无条件格式化（一次性工具固件）。
+8. **出厂文件**（`boot_main.c:331-340`）：`Boot_Storage_Provision()` 补四个目录、补字库（大小不符即重写）、**仅在缺失时**创建 `uparam.bin`。
+9. **按用户参数修正屏幕**（`boot_main.c:342-361`）：反色跟随 `Screen_ShowFlip`（为 0 开反显）；方向跟随 `Screen_Rotate180` 与 `Screen_FlipHorizontal`；若之前已出过图，按新设置重画。
+10. **静默自检**（`boot_main.c:363-370`）：`Boot_SelfTest_Run(fs_ok, did_format, prov)` 六项，只记录不额外画屏。
+11. **工具固件的终点**（`boot_main.c:372-380`，仅 `BOOT_FORCE_FORMAT`）：画自检表与提示后 `Stay_Forever()`，方便上位机传字库与固件。
+12. **上电按住任意键 → 维护模式**（`boot_main.c:382-397`）：30ms 去抖后二次确认，直接 `Stay_Forever()`，**跳过 OTA 与应用**。这是应用起不来时唯一的自救入口。
+13. **`g_boot_stage = 6`：OTA 决策**（`boot_main.c:399-405`）：`Boot_Ota_Boot()`，见下方分支表。
+14. **重新判定应用**（`boot_main.c:407-408`）：搬运可能刚换了固件，重算 `Boot_App_Valid()` 并更新自检第 6 项。
+15. **`g_boot_stage = 7`：三条收尾分支**（`boot_main.c:410-454`）：
     - 文件系统不可用**或**应用无效 → 画自检表与提示，停在维护模式（新设备第一次上电就停在这里等刷固件）。
     - 六项自检**全部通过** → 立刻 `Boot_App_Jump()`，**不出图、不等待**，这就是"开机一闪就进系统"的原因。
-    - 有项目未通过 → 画自检表并开始**8 秒倒计时**（`boot_main.c:361-386`）：每秒刷新提示，每秒内 10 次 × 100ms 检查按键，**任意时刻按任意键即停在维护模式**；走完 8 秒仍无按键则 `Boot_App_Jump()`。
+    - 有项目未通过 → 画自检表并开始**8 秒倒计时**（`boot_main.c:428-450`）：每秒刷新提示，每秒内 10 次 × 100ms 检查按键，**任意时刻按任意键即停在维护模式**；走完 8 秒仍无按键则 `Boot_App_Jump()`。
 
 ### OTA 分支表（`boot_ota.c:148-236`）
 
@@ -81,7 +81,7 @@ XM_Power_Kit_V7 的 bootloader 是一个**无操作系统、无动态内存**的
 | 白屏或黑屏、不进系统 | 应用崩溃，或字库丢失 | 断电后按住任意键再上电进维护模式，看自检表，用上位机重刷固件 |
 | 升级后反复进不了应用 | 新固件启动失败 | **无需人工干预**：自第 2 次上电起累计失败次数，3 次后自动回滚到 `PREV.BIN` |
 | 卡在暗红屏并闪灯 | `Boot_Panic`：某阶段 HardFault，或时钟、USB 初始化失败 | 无自动恢复，只能断电；数闪灯次数判断卡在哪一阶段（`boot_it.c:27`） |
-| 文件系统损坏、挂载失败 | 掉电发生在写 FAT 时 | 上电会自动格式化（`boot_main.c:257-263`），但会丢失 `uparam.bin` 里的用户校准值 |
+| 文件系统损坏、挂载失败 | 掉电发生在写 FAT 时 | 只有「卷里没有文件系统」才自动格式化（`boot_main.c:281-291`）；I/O 错误停在「外部 Flash 读取失败」页（`boot_main.c:292-328`），按住任意键 3 秒才强制格式化，届时会丢失 `uparam.bin` 用户校准与全部字库/图片 |
 | 用户参数被写坏 | 应用写坏 `uparam.bin` | bootloader **不会**覆盖已存在的 `uparam.bin`，需手动删文件后重启重建默认值 |
 
 ## 五、与主固件的交接点

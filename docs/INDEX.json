@@ -12,10 +12,10 @@
   "component_docs": 70,
   "overview_docs": 6,
   "documented_functions": "见 groups[].functions（组件文档函数表条目数）；functions 为按名反查定义位置的完整索引",
-  "constraints_total": 430,
+  "constraints_total": 432,
   "constraints_by_file": {
    "_constraints_bootloader": {
-    "bullets": 44,
+    "bullets": 46,
     "table_rows": 0
    },
    "_constraints_calibrate": {
@@ -233,7 +233,7 @@
    {
     "doc": "docs/Bootloader/boot_fs.md",
     "title": "boot_fs（boot_fs.c）",
-    "lines": 54,
+    "lines": 58,
     "functions": [
      {
       "name": "Boot_Fs_Format",
@@ -243,7 +243,12 @@
      {
       "name": "Boot_Fs_Mount",
       "static": false,
-      "loc": "boot_fs.c:159"
+      "loc": "boot_fs.c:186"
+     },
+     {
+      "name": "Boot_Fs_MountEx",
+      "static": false,
+      "loc": "boot_fs.c:165"
      }
     ],
     "kind": "component"
@@ -450,7 +455,7 @@
    {
     "doc": "docs/Bootloader/boot_main.md",
     "title": "boot_main（boot_main.c）",
-    "lines": 75,
+    "lines": 76,
     "functions": [
      {
       "name": "main",
@@ -695,52 +700,52 @@
      {
       "name": "draw_row",
       "static": true,
-      "loc": "boot_ui.c:167"
+      "loc": "boot_ui.c:169"
      },
      {
       "name": "Boot_Ui_ClearLine",
       "static": false,
-      "loc": "boot_ui.c:181"
+      "loc": "boot_ui.c:183"
      },
      {
       "name": "Boot_Ui_Screen",
       "static": false,
-      "loc": "boot_ui.c:190"
+      "loc": "boot_ui.c:192"
      },
      {
       "name": "Boot_Ui_Item",
       "static": false,
-      "loc": "boot_ui.c:236"
+      "loc": "boot_ui.c:238"
      },
      {
       "name": "Boot_Ui_HasBar",
       "static": false,
-      "loc": "boot_ui.c:258"
+      "loc": "boot_ui.c:260"
      },
      {
       "name": "Boot_Ui_Package",
       "static": false,
-      "loc": "boot_ui.c:263"
+      "loc": "boot_ui.c:265"
      },
      {
       "name": "Boot_Ui_Progress",
       "static": false,
-      "loc": "boot_ui.c:276"
+      "loc": "boot_ui.c:278"
      },
      {
       "name": "Boot_Ui_Status",
       "static": false,
-      "loc": "boot_ui.c:309"
+      "loc": "boot_ui.c:311"
      },
      {
       "name": "Boot_Ui_Error",
       "static": false,
-      "loc": "boot_ui.c:318"
+      "loc": "boot_ui.c:320"
      },
      {
       "name": "Boot_Ui_Hint",
       "static": false,
-      "loc": "boot_ui.c:327"
+      "loc": "boot_ui.c:329"
      }
     ],
     "kind": "component"
@@ -4495,7 +4500,8 @@
   "Boot_Font_Ready": "boot_font.c:109",
   "Boot_Font_TextWidth": "boot_font.c:165",
   "Boot_Fs_Format": "boot_fs.c:137",
-  "Boot_Fs_Mount": "boot_fs.c:159",
+  "Boot_Fs_Mount": "boot_fs.c:186",
+  "Boot_Fs_MountEx": "boot_fs.c:165",
   "Boot_Gpio_Init": "boot_main.c:88",
   "Boot_Gpio_Input": "boot_main.c:73",
   "Boot_Gpio_Setup": "boot_main.c:44",
@@ -4528,15 +4534,15 @@
   "Boot_State_Save": "boot_state.c:73",
   "Boot_Storage_Param16": "boot_storage.c:84",
   "Boot_Storage_Provision": "boot_storage.c:43",
-  "Boot_Ui_ClearLine": "boot_ui.c:181",
-  "Boot_Ui_Error": "boot_ui.c:318",
-  "Boot_Ui_HasBar": "boot_ui.c:258",
-  "Boot_Ui_Hint": "boot_ui.c:327",
-  "Boot_Ui_Item": "boot_ui.c:236",
-  "Boot_Ui_Package": "boot_ui.c:263",
-  "Boot_Ui_Progress": "boot_ui.c:276",
-  "Boot_Ui_Screen": "boot_ui.c:190",
-  "Boot_Ui_Status": "boot_ui.c:309",
+  "Boot_Ui_ClearLine": "boot_ui.c:183",
+  "Boot_Ui_Error": "boot_ui.c:320",
+  "Boot_Ui_HasBar": "boot_ui.c:260",
+  "Boot_Ui_Hint": "boot_ui.c:329",
+  "Boot_Ui_Item": "boot_ui.c:238",
+  "Boot_Ui_Package": "boot_ui.c:265",
+  "Boot_Ui_Progress": "boot_ui.c:278",
+  "Boot_Ui_Screen": "boot_ui.c:192",
+  "Boot_Ui_Status": "boot_ui.c:311",
   "Boot_Usb_Configured": "boot_usb.c:136",
   "Boot_Usb_Init": "boot_usb.c:109",
   "Boot_Usb_Read": "boot_usb.c:142",
@@ -5020,7 +5026,7 @@
   "dps_main_page_handler": "DpsCoreTask.c:1257",
   "dps_main_page_refresh_handler": "DpsCoreTask.c:1930",
   "draw_label": "DpsGraph.c:299",
-  "draw_row": "boot_ui.c:167",
+  "draw_row": "boot_ui.c:169",
   "draw_value_tag": "DpsGraph.c:328",
   "dso_adc_config": "DsoCoreTask.c:1181",
   "dso_cal_handler": "DSO_Calibrate.c:76",

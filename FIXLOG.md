@@ -26,6 +26,7 @@
 | P0-05 | 全工程无 IWDG / WWDG 看门狗 | 系统 / 任务调度 | 已修复·已上板验证（挂起 SensorTask 后 1.5 s 复位；4 分钟老化 0 复位） | 2026-12-02 |
 | P0-07 | InitTask 初始化失败即死循环，无法降级/恢复 | 系统 / InitTask | 已修复·已上板验证（分级/降级/重试恢复/按键回 bootloader 四路径） | 2026-12-02 |
 | HOTFIX-01 | bootloader「配置文件」自检永远失败 + GUI 无文字/图片 | 参数持久化 / Bootloader / 外部 Flash 资源 | 已修复·已上板验证（启动 9.39 s → 0.78 s，50 个资源文件回灌） | 2026-12-02 |
+| P0-08 | bootloader 在任何挂载失败时自动格式化 | Bootloader / 文件系统 | 已修复·已上板验证（I/O 错误不格式化、真空白卷才格式化） | 2026-12-02 |
 
 ---
 
@@ -1432,3 +1433,66 @@ FreeRTOS 只保证"调度器还在切任务"，不保证"每个任务都在推�
 - **自动格式化仍在**（P0-08 未做）：`Boot_Fs_Mount()` 失败仍会无条件格式化整卷，格式化会再次清空这 674 KB 资源且设备自身无法恢复（必须靠上位机重新上传）。建议 P0-08 改成"只在卷签名无效时才格式化 / 需要按键确认"，并把"应用字库缺失"纳入 bootloader 自检项。
 - 上传速度受协议限制（432 B/帧、逐帧应答，≈4.7 KB/s），全量回灌约 2.5 分钟；恢复出厂时建议先用 `V7上位机` 的批量文件功能。
 - 设备上现在的 bootloader 版本与仓库一致，但**其它机器若还烧着旧版 bootloader，会出现同样的"配置文件永远失败"**——发布时务必成对升级 bootloader 与应用（版本串 `STM32F407VE.261120.Rel.0015`）。
+
+## P0-08 bootloader 在任何挂载失败时自动格式化
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-08
+- **状态**：代码已修复，正常路径/故障注入两组均上板验证
+- **日期**：2026-12-02
+- **分支 / 提交**：fix/roadmap（本次提交）
+- **改动文件**：`Bootloader/Inc/boot.h`、`Bootloader/boot_fs.c`、`Bootloader/boot_main.c`、`Bootloader/boot_ui.c`、`Bootloader/boot_font.bin`
+
+### 1. 问题现象
+
+`boot_main.c` 原第 6 段只拿一个 bool：
+
+```c
+bool fs_ok = flash_ok && Boot_Fs_Mount();
+...
+if (!fs_ok && flash_ok) { Boot_Fs_Format(); }
+```
+
+于是**任何**挂载失败都会格式化整卷——SPI 接触不良、上电瞬间读错、`FR_DISK_ERR`、`FR_NOT_READY` 全都算。格式化会清掉 `0:/font` 下 21 个应用字库、`0:/images` 下 29 张图片与 `0:/ota` 里的固件包，设备自身无法恢复（`Boot_Storage_Provision()` 只补 4 个目录 + `boot.bin` + `uparam.bin`）。HOTFIX-01 的现场事故（GUI 无字无图）就是这个分支造成的。
+
+### 2. 根因
+
+`Boot_Fs_Mount()` 把 `FRESULT` 压成 `bool`，调用方拿不到"失败原因"，无法区分两种完全不同的情况：
+
+- `FR_NO_FILESYSTEM`：卷里真的没有文件系统（新片 / 整片擦除过）→ 格式化是合理的自愈；
+- 其余（`FR_DISK_ERR` / `FR_NOT_READY` / `FR_TIMEOUT` …）→ 介质读不出来，格式化只会把数据毁掉。
+
+### 3. 改动
+
+1. **`Inc/boot.h`**：新增三档结果枚举
+   ```c
+   typedef enum { BOOT_FS_RESULT_OK = 0, BOOT_FS_RESULT_NO_FILESYSTEM, BOOT_FS_RESULT_IO_ERROR } boot_fs_result_e;
+   boot_fs_result_e Boot_Fs_MountEx(void);
+   ```
+   枚举定义在 `boot.h` 里，所以 bootloader 其它模块不必包含 `ff.h`。另加 `BOOT_FS_FAULT` 排障宏（默认 0；1=强制 I/O 错误、2=强制无文件系统）与两条新文案的外部声明。
+2. **`boot_fs.c`**：新增 `Boot_Fs_MountEx()`（`:165`）：`f_mount` 后用 `f_opendir("0:/")` 二次确认根目录可读；任一失败先 `f_mount(NULL, "0:", 0)` **卸卷**再返回分类结果——不卸卷时下一次 `f_mount` 会对着半挂载的卷对象假成功。`Boot_Fs_Mount()`（`:186`）降级成一行薄包装。
+3. **`boot_main.c`**：第 6 段整体重写（`:244-328`）
+   - `IO_ERROR`：先重试 3 次（每次间隔 20 ms，覆盖上电瞬态），仍失败 → `Ui_Show()` + 错误页「外部 Flash 读取失败 / 按住任意键 3 秒强制格式化」，每 20 ms 采样 `Boot_Key_Pressed()`，按住累计满 3000 ms 才调 `Boot_Fs_Format()`；格式化失败 → 「格式化失败」+ `Stay_Forever()` 交给 ST-Link/上位机。
+   - `NO_FILESYSTEM`：保持原来的"现场格式化"自愈路径（`did_format` 照旧传给自检）。
+   - `BOOT_FORCE_FORMAT=1` 的一次性工具固件行为不变。
+4. **`boot_ui.c`**：新增 `Boot_Txt_FsBroken`（`:74`）、`Boot_Txt_FsHold`（`:75`）。
+5. **`boot_font.bin`**：重跑 `python Bootloader/tools/gen_boot_font.py`，字形 219 → 235、7256 → 7896 B（新文案的汉字进去了）。改 bootloader 文案后**必须**重跑这个脚本，否则新字显示成方块/空白。
+
+### 4. 上板验证（COM3 + OpenOCD）
+
+构建：正式 bootloader FLASH 44844 B / RAM 39848 B（48 KB 上限，余 4308 B）；两个排障固件 44676 / 44552 B。
+
+| 场景 | 做法 | 结果 |
+|---|---|---|
+| 正常路径 | 正式固件 | 复位到应用应答 `CMD_SYS_INFO` **0.79 s**（修复前 0.78 s）；三处资源/参数快照逐字节不变 |
+| 模拟 `FR_DISK_ERR`（`BOOT_FS_FAULT=1`） | 烧排障固件 | bootloader 停在错误页：COM3 不枚举（应用始终没启动）、`mdw g_boot_stage` = 5、halt 时 PC 落在 `HAL_Delay`（即 20 ms 轮询循环）。重烧正式固件后 `0:/font/ui_text.bin@4096`、`0:/images/pd.bin@0`、`0:/uparam.a` 头 16 B 与测试前**逐字节相同 → 没有格式化** |
+| 模拟 `FR_NO_FILESYSTEM`（`BOOT_FS_FAULT=2`） | 烧排障固件 | 确实格式化：12 s 后应用应答（含 8 s 自检倒计时），`0:/images/pd.bin`、`0:/font/ui_text.bin` 已读不到；`0:/uparam.bin`（248 B）与 `0:/font/bootloader/boot.bin`（BFNT）被 provision 重建，应用启动后自动补出 `0:/uparam.a`（seq=1） |
+| 恢复现场 | `upload_assets.py` 回灌 + 重烧正式 bootloader | 50/50 文件上传并回读一致；boot 0.69 s；`pd.bin`/`ui_text.bin` 与故障注入前的快照逐字节一致 |
+
+未实测项：「按住任意键 3 秒强制格式化」这条人工通道没做电气实测——台架上无法无人值守地按住按键。逻辑是每 20 ms 采样一次、松开立刻清零 `held_ms`，误触不会累积；代码审查已确认。
+
+### 5. 取舍与遗留
+
+- **没有做"格式化前把 /ota 固件包读进 RAM"**：`FW.BIN` 最大 448 KB，bootloader 只有 128 KB SRAM 且还要给 USB 与协议缓冲，搬不动。改成人工按键确认，风险更小。
+- **没有把"应用字库缺失"加进 bootloader 自检**：bootloader 只保证 `boot.bin` 与 `uparam.bin`，21 个字库 / 29 张图仍靠上位机回灌。若将来要真正"自恢复"，需要把资源打进内部 Flash（余量不够）或从 U 盘/上位机拉取。
+- 正式固件必须保持 `BOOT_FS_FAULT=0`；排障固件只用于验证，不要留在设备上。
+- 文档已同步：`docs/Bootloader/boot_fs.md`（三档接口、函数表、约束）、`docs/Bootloader/boot_main.md`（第 6 段与行号、Flash 预算、约束）、`docs/_constraints_bootloader.md`（新增 2 条、改写 1 条）、`docs/INDEX.json`。

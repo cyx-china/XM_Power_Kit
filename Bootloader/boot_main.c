@@ -240,10 +240,33 @@ int main(void)
         Boot_Lcd_Fill(0U, 0U, 319U, 239U, 0x0000U);
     }
 
-    /* ---------------- 文件系统：挂载失败就现场格式化 ---------------- */
+    /* ---------------- 文件系统：只有"卷里没有文件系统"才自动格式化（P0-08） ---------------- */
     g_boot_stage = 5U;
-    bool fs_ok      = flash_ok && Boot_Fs_Mount();
+    bool fs_ok      = false;
     bool did_format = false;
+    boot_fs_result_e fs_res = BOOT_FS_RESULT_IO_ERROR;
+
+    if (flash_ok)
+    {
+#if BOOT_FS_FAULT == 1
+        fs_res = BOOT_FS_RESULT_IO_ERROR;          /* 排障固件：模拟读失败 */
+#elif BOOT_FS_FAULT == 2
+        fs_res = BOOT_FS_RESULT_NO_FILESYSTEM;     /* 排障固件：模拟卷里没有文件系统 */
+#else
+        /* I/O 错误先重试 2 次：SPI 接触不良、上电瞬间读错都是瞬态的，
+           此时格式化会把 0:/font（21 个文件）与 /ota 下的固件包一起清掉 */
+        for (uint8_t attempt = 0U; attempt < 3U; attempt++)
+        {
+            fs_res = Boot_Fs_MountEx();
+            if (fs_res != BOOT_FS_RESULT_IO_ERROR)
+            {
+                break;
+            }
+            HAL_Delay(20U);
+        }
+#endif
+        fs_ok = (fs_res == BOOT_FS_RESULT_OK);
+    }
 
 #if BOOT_FORCE_FORMAT
     /* 一次性工具固件：不看原来有没有文件系统，一律强制格式化 */
@@ -255,12 +278,52 @@ int main(void)
         did_format = fs_ok;
     }
 #else
-    if (!fs_ok && flash_ok)
+    if (!fs_ok && flash_ok && (fs_res == BOOT_FS_RESULT_NO_FILESYSTEM))
     {
+        /* 真正"空白卷"才自动格式化（新片 / 被整片擦除 / 从没建过 FAT） */
         Ui_Show();                       /* 要格式化了：先把界面亮出来，别让用户面对黑屏 */
         Boot_Ui_Status(Boot_Txt_Formatting, true);
         fs_ok      = Boot_Fs_Format();
         did_format = fs_ok;
+    }
+    else if (!fs_ok && flash_ok)
+    {
+        /* 卷读得到、但内容坏了：绝不自动格式化。
+           格式化会清空整卷（字库、图片、升级包都在这一卷上），必须人工确认：
+           停在错误页，按住任意键 3 秒才格式化。 */
+        Ui_Show();
+        Boot_Ui_Status(Boot_Txt_FsBroken, false);
+        Boot_Ui_Hint(Boot_Txt_FsHold, false);
+
+        uint32_t held_ms = 0U;
+
+        for (;;)
+        {
+            if (Boot_Key_Pressed())
+            {
+                held_ms += 20U;
+                if (held_ms >= 3000U)
+                {
+                    Boot_Ui_Status(Boot_Txt_Formatting, true);
+                    Boot_Ui_Hint(Boot_Txt_StayHint, false);
+                    fs_ok      = Boot_Fs_Format();
+                    did_format = fs_ok;
+                    break;
+                }
+            }
+            else
+            {
+                held_ms = 0U;
+            }
+            HAL_Delay(20U);
+        }
+
+        if (!fs_ok)
+        {
+            /* 格式化也失败：停在维护模式，交给 ST-Link / 上位机 */
+            Boot_Ui_Status(Boot_Txt_FormatFail, false);
+            Stay_Forever();
+        }
     }
 #endif
 

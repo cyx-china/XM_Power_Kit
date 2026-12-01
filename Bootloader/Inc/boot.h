@@ -27,6 +27,14 @@
 #define BOOT_FORCE_FORMAT 0
 #endif
 
+/* ======================== 文件系统故障注入（排障用） ======================== */
+/* 0 = 正常；1 = 强制当作 I/O 错误（FR_DISK_ERR 一类）；2 = 强制当作"卷里没有文件系统"。
+   只用于验证 P0-08 的格式化策略：正常固件必须保持 0。
+   编译：cmake ... -DCMAKE_C_FLAGS="-DBOOT_FS_FAULT=1"，产物另存。 */
+#ifndef BOOT_FS_FAULT
+#define BOOT_FS_FAULT 0
+#endif
+
 #define BOOT_RAM_START      0x20000000U
 #define BOOT_RAM_END        0x20020000U        /* 128KB SRAM */
 
@@ -140,7 +148,18 @@ bool     Boot_Flash_Write(uint32_t addr, const void *src, uint32_t len);
 bool     Boot_Flash_EraseSector(uint32_t addr);
 
 /* ============================ FATFS ============================ */
-bool     Boot_Fs_Mount(void);
+/* 挂载结果：把 FRESULT 收敛成三档，boot.h 不必引入 ff.h。
+   NO_FILESYSTEM 只代表"卷里没有文件系统"（新片/被整片擦过），这种才允许自动格式化；
+   其它失败（接触不良、读出错、SPI 超时）绝不能格式化——那会清掉字库与固件包。 */
+typedef enum
+{
+    BOOT_FS_RESULT_OK = 0,
+    BOOT_FS_RESULT_NO_FILESYSTEM,
+    BOOT_FS_RESULT_IO_ERROR,
+} boot_fs_result_e;
+
+boot_fs_result_e Boot_Fs_MountEx(void);
+bool     Boot_Fs_Mount(void);       /* 等价于 Boot_Fs_MountEx() == BOOT_FS_RESULT_OK */
 bool     Boot_Fs_Format(void);      /* 卷无文件系统时现场建 FAT16（不接电脑） */
 
 /* ============================ 出厂初始化（目录 / 字库 / 参数文件） ============================ */
@@ -257,6 +276,8 @@ extern const char Boot_Txt_UsbWait[];
 extern const char Boot_Txt_UsbOk[];
 extern const char Boot_Txt_ForceHint[];
 extern const char Boot_Txt_KeyHold[];
+extern const char Boot_Txt_FsBroken[];   /* 挂载失败但不是"没格式化" */
+extern const char Boot_Txt_FsHold[];     /* 按住 3 秒强制格式化 */
 
 void     Boot_Ui_Screen(const char *title, const char *footer, bool with_bar);
 void     Boot_Ui_ClearLine(uint16_t y);
