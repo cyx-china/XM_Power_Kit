@@ -14,6 +14,7 @@
 | P0-15 | DSO 软件触发微调的循环上界是魔法数字 | DSO | 已修复·已上板自检（边界统计） | 2026-12-01 |
 | P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（等 bootloader 批量验证） | 2026-12-01 |
 | P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·未上板（需注入 close 失败） | 2026-12-01 |
+| P0-14 | DMM 二极管/电阻计算的除零与 NaN | DMM | 已修复·已上板验证判定函数（10 组边界输入） | 2026-12-01 |
 
 ---
 
@@ -557,4 +558,101 @@ s_open = false;
 
 - 上板验证未做（计划同上）；验收标准：强制 `close_strict()` 返回 false 时，上位机收到 `ST_E_FS`，板子不重启，`0:/ota/FW.BIN` 被删除，再次 OTA 能正常开始。
 - `OtaService.c` 里仍有 3 处 `(void)f_close`：`head_from_file()`（只读，失败无所谓）、`ota_abort()`（本来就要删文件）、`snapshot_current()` 的两个错误分支（已经在返回 false 的路径上）——这几处**故意**保持忽略，不是漏改。
+
+---
+
+## P0-14 DMM 二极管/电阻计算的除零与 NaN
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-14
+- **状态**：代码已修复，**已上板验证判定函数（10 组边界输入全部符合预期）**；界面肉眼确认未做
+- **涉及文件**：`UserCode/Task/APP/DmmCoreTask.c`
+
+### 1. 问题
+
+二极管页在 `Refresh_Diode()` 里算等效电阻：
+
+```c
+float Res = UserParam.DMM_Res_R2K * Diode_Vol / (UserParam.DMM_Res_R2K_Voltage - Diode_Vol);
+```
+
+三种输入会把它打穿：
+
+| 输入 | 结果 | 后果 |
+|---|---|---|
+| `Diode_Vol == DMM_Res_R2K_Voltage`（非 0） | `±inf` | `res <= 30` 成立 → **假短路**，屏幕显示 `inf` 类乱码并持续蜂鸣 |
+| `Diode_Vol == DMM_Res_R2K_Voltage == 0` | `0/0 = NaN` | 所有比较都为 false → `dio_short` **保持上一次状态**，真短路时蜂鸣消失 |
+| `DMM_Res_R2K == 0`（参数没加载/被写坏） | `Res == 0` | 恒判短路，一直响 |
+
+`FormatFloatWithHundredth()` 是定点格式化，拿到 `inf/NaN` 会做浮点转整型，输出无意义数字。
+
+同一类问题还散落在：
+
+- 电压/电流页：`Refresh_Voltage()` / `Refresh_Curerrent()` 只看 `DMM_Voltage_OL` / `DMM_Current_OL`，**没有 isfinite 检查**——校准系数是 NaN 时（板上 `uparam.bin` 真的出现过 NaN，见 P0-01 的 4.6 节）会把 NaN 送进格式化；
+- 电阻页：`Refresh_Resistance()` 已有 `!(Res >= 0.0f) || Res > full_scale` 的判断，NaN/±inf 都会落到 OL，**这一处原本就是好的**；`dmm_res_autorange()` 也用 `!(res >= 0.0f)` 挡住了 NaN。
+
+### 2. 改动
+
+**把判定从绘制里拆出来**，这样边界值可以在上板上直接喂进去看结果：
+
+```c
+typedef enum {
+    DIO_VIEW_OL = 0,        /* 开路 / 超量程 / 数值非法 */
+    DIO_VIEW_READY,         /* 有有效等效电阻 */
+} dio_view_t;
+
+static dio_view_t dio_decide(float diode_vol, float r_ref, float v_ref, float *res_out) {
+    if (res_out != NULL) { *res_out = 0.0f; }
+    if (!isfinite(diode_vol) || !isfinite(r_ref) || !isfinite(v_ref)) { return DIO_VIEW_OL; }
+    if (!(r_ref > 0.0f)) { return DIO_VIEW_OL; }   /* 参数坏：宁可 OL 也不要假短路 */
+    if (diode_vol > 1.0f) { return DIO_VIEW_OL; }  /* 原逻辑：>1V 视为开路 */
+
+    float denom = v_ref - diode_vol;
+    if (fabsf(denom) < 1e-6f) { return DIO_VIEW_OL; }   /* 除零 */
+
+    float res = r_ref * diode_vol / denom;
+    if (!isfinite(res) || res < 0.0f) { return DIO_VIEW_OL; }
+    if (res_out != NULL) { *res_out = res; }
+    return DIO_VIEW_READY;
+}
+```
+
+`Refresh_Diode()` 改成先问 `dio_decide()`：OL 就画 OL（原来的防重绘逻辑保留），否则用算出来的 `Res` 走原来的 30Ω/33Ω 迟滞判断。**正常输入的算法与原来逐位一致**（同样的乘法除法顺序、同样的迟滞门限）。
+
+电压/电流页各加一个判断：
+
+```c
+if (DMM_Voltage_OL || !isfinite(Voltage)) { ... 画 OL ... }
+if (DMM_Current_OL || !isfinite(Current)) { ... 画 OL ... }
+```
+
+### 3. 上板验证（直接喂边界值）
+
+判定函数被拆出来之后，可以在 `InitTask` 里用固定输入调用它、把结果写进 RAM，再用 OpenOCD 读回。10 组用例全部跑真实代码 `dio_decide()`，不是模拟：
+
+| # | diode_vol | r_ref | v_ref | 期望 | 实测 view | 实测 res |
+|---|---|---|---|---|---|---|
+| 0 | 0.6 | 2000 | 1.2 | READY, 2000Ω | 1 (READY) | `0x44F9FFFF` ≈ 2000.0 |
+| 1 | 1.2 | 2000 | 1.2 | OL（分母 0） | 0 (OL) | 0 |
+| 2 | 0.0 | 2000 | 0.0 | OL（0/0 = NaN） | 0 (OL) | 0 |
+| 3 | NaN | 2000 | 1.2 | OL | 0 (OL) | 0 |
+| 4 | +Inf | 2000 | 1.2 | OL | 0 (OL) | 0 |
+| 5 | 0.01 | 2000 | 1.2 | READY, ≈16.81Ω | 1 (READY) | `0x4186742B` ≈ 16.807 |
+| 6 | 0.6 | 0 | 1.2 | OL（基准电阻 0） | 0 (OL) | 0 |
+| 7 | 0.6 | 2000 | NaN | OL | 0 (OL) | 0 |
+| 8 | 1.5 | 2000 | 1.2 | OL（>1V） | 0 (OL) | 0 |
+| 9 | 0.6 | 2000 | 0.5 | OL（算出 -12000Ω） | 0 (OL) | 0 |
+
+读回命令：`mdw 0x2000e5e0 20`（`g_dio_probe`，`arm-none-eabi-nm` 查到）。10 组全部符合预期，单精度浮点的 `0x44F9FFFF` / `0x4186742B` 与 Python 复算的 2000.0 / 16.80672 一致。
+
+探针（`DMM_DIO_SELFTEST` 宏、`g_dio_probe`、`DMM_DioSelfTest()` 与 `InitTask` 里的调用）验证后已全部删除，重新构建并烧写，串口 `CMD_SYS_INFO` 应答正常。
+
+### 4. 构建
+
+- text **173524**（+184 B）/ data 33544（+4）/ bss 72576（+8）。
+
+### 5. 遗留
+
+- **界面肉眼确认未做**：本机没有实体按键输入，进不了 DMM 页看 `OL` / 电阻 / 压降的实际显示。已验证的是"判定结果正确"，不是"画面正确"。
+- `dmm_rel_ref`（`:529`）在电阻 REL 模式下也会调用 `dmm_res_compute()`，此时若算出 inf/NaN 会存进 REL 基准，之后 `Res -= inf` 仍然是 inf → 走 OL 分支，**不会**产生乱码，所以本次没动。
+- 参数侧 NaN 的根因在 `UserParam_LoadAllValues_NoLock()`（P0-01 的 4.6 节），由 **P0-04** 统一处理；本项只是让坏参数不再画出乱码。
 

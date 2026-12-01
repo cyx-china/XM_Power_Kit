@@ -587,8 +587,9 @@ static bool dmm_res_autorange(float res) {
  *         2. 绘制到LCD对应位置
  */
 static void Refresh_Voltage(float Voltage) {
-    // 超量程（ADC 削顶）：数值已经饱和，直接显示 OL
-    if (DMM_Voltage_OL) {
+    // 超量程（ADC 削顶）或数值非法（NaN/Inf：校准参数异常、IIR 发散都会传过来）
+    // 都直接显示 OL，不进入定点格式化（P0-14）
+    if (DMM_Voltage_OL || !isfinite(Voltage)) {
         if (vol_ol_shown) { return; }
         dmm_clear_data_area();
         dmm_redraw_units();
@@ -621,7 +622,8 @@ static void Refresh_Voltage(float Voltage) {
  *         2. 绘制到LCD对应位置
  */
 static void Refresh_Curerrent(float Current) {
-    if (DMM_Current_OL) {
+    // NaN/Inf 同上：不能送进定点格式化（P0-14）
+    if (DMM_Current_OL || !isfinite(Current)) {
         if (cur_ol_shown) { return; }
         dmm_clear_data_area();
         dmm_redraw_units();
@@ -699,6 +701,53 @@ static void Refresh_Resistance(float Res_Vol) {
     }
 }
 
+
+/* 二极管页的判定结果：把“算什么”和“怎么画”分开，边界值才能在上板上直接喂进去验证 */
+typedef enum {
+    DIO_VIEW_OL = 0,        /* 开路 / 超量程 / 数值非法 */
+    DIO_VIEW_READY,         /* 有效等效电阻，具体显示电阻还是压降由迟滞状态决定 */
+} dio_view_t;
+
+/**
+ * @brief  判定二极管页这次能不能给出有效读数
+ * @param  diode_vol: 二极管测量原始电压
+ * @param  r_ref:     电阻档基准电阻（UserParam.DMM_Res_R2K）
+ * @param  v_ref:     开路时分压点电压（UserParam.DMM_Res_R2K_Voltage）
+ * @param  res_out:   有效时写回等效电阻（Ω），可为 NULL
+ * @note   等效电阻 = r_ref * diode_vol / (v_ref - diode_vol)。分母为 0 时是 ±inf、
+ *         0/0 时是 NaN，格式化函数拿到这两种值会画出乱码，
+ *         dio_short 还会卡在上一次状态上（假短路一直响）。
+ *         这里把所有非法情况收敛到 OL（P0-14）。
+ */
+static dio_view_t dio_decide(float diode_vol, float r_ref, float v_ref, float *res_out) {
+    if (res_out != NULL) {
+        *res_out = 0.0f;
+    }
+    if (!isfinite(diode_vol) || !isfinite(r_ref) || !isfinite(v_ref)) {
+        return DIO_VIEW_OL;
+    }
+    if (!(r_ref > 0.0f)) {                      /* 校准参数没加载/被写坏：宁可 OL 也不要假短路 */
+        return DIO_VIEW_OL;
+    }
+    if (diode_vol > 1.0f) {                     /* >1V 视为开路 */
+        return DIO_VIEW_OL;
+    }
+
+    float denom = v_ref - diode_vol;
+    if (fabsf(denom) < 1e-6f) {                 /* 分压点落在基准上：除零 */
+        return DIO_VIEW_OL;
+    }
+
+    float res = r_ref * diode_vol / denom;
+    if (!isfinite(res) || res < 0.0f) {         /* 算出负数说明读数已经不合理 */
+        return DIO_VIEW_OL;
+    }
+    if (res_out != NULL) {
+        *res_out = res;
+    }
+    return DIO_VIEW_READY;
+}
+
 /**
  * @brief  刷新二极管/蜂鸣数据显示
  * @param  Diode_Vol: 二极管测量原始电压值
@@ -707,7 +756,9 @@ static void Refresh_Resistance(float Res_Vol) {
  *         3. 否则显示二极管正向压降
  */
 static void Refresh_Diode(float Diode_Vol) {
-    if (Diode_Vol > 1.0f) {
+    float Res = 0.0f;
+
+    if (dio_decide(Diode_Vol, UserParam.DMM_Res_R2K, UserParam.DMM_Res_R2K_Voltage, &Res) == DIO_VIEW_OL) {
         if (dio_ol_shown) {
             return;
         }
@@ -718,9 +769,6 @@ static void Refresh_Diode(float Diode_Vol) {
         return;
     }
     dio_ol_shown = false;
-
-    // 等效电阻（用 2KΩ 基准档的校准参数，与原来一致）
-    float Res = UserParam.DMM_Res_R2K * Diode_Vol / (UserParam.DMM_Res_R2K_Voltage - Diode_Vol);
 
     // 通断判断带迟滞：进入 30Ω、退出 33Ω，避免在门限附近抖动导致蜂鸣断断续续
     if (!dio_short && Res <= 30.0f) {
