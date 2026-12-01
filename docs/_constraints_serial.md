@@ -31,7 +31,7 @@
 
 - 只有一个卷：`FF_VOLUMES = 1`（`FATFS/ffconf.h:39`）；4KB 扇区（`FATFS/ffconf.h:41-42`）。
 - `FF_FS_REENTRANT = 1`（`FATFS/ffconf.h:61`）：只保证**单次** `f_*` 调用互斥，**不保证**「open → lseek → write → close」这条序列原子（`UserCode/Manager/UserDefineManage.c:183-186`）。
-- 全局共享文件对象 `FIL fil`（定义 `UserCode/Task/InitTask.c:40`，extern `UserCode/os_handles.h:61`）只由 `UserDefineManage` 的参数读写使用，并由 `Param_Mutex` 保护（`UserCode/Manager/UserDefineManage.c:192`、`UserCode/Manager/UserDefineManage.c:205-216`）。
+- **FATFS 只有卷对象 `fs` 是共享的**（`UserCode/Task/InitTask.c:40`）；`FIL`/`FRESULT`/`UINT` 一律函数内局部（P0-02，`UserCode/os_handles.h:59-62`）。任何多步文件操作（open→lseek→read/write→close）必须整段包在 `FsGuard_Take()/FsGuard_Give()` 里，锁序固定 `FsGuard -> Flash_Mutex`，详见 docs/UserCode/Utils/fs_guard.md。
 - **串口/OTA 组件的所有文件操作都必须用局部 `FIL`**，以避免踩坏全局 `fil`：`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:43`（bt_cfg_load）、`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:62`（bt_cfg_save）、`UserCode/Task/APP/SerialCoreTask/FileService.c:233`、`UserCode/Task/APP/SerialCoreTask/FileService.c:285`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:114`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:139`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:165`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:184`。
 - 唯一长期持有句柄的是 OTA 上传会话的 `static FIL s_file`（`UserCode/Task/APP/SerialCoreTask/OtaService.c:43`），只在任务上下文由 OTA 命令串行访问——**不要把它改成可重入/多会话**。
 - 同时打开的句柄上限 `FF_FS_LOCK = 16`（`FATFS/ffconf.h:60`），其中图形层常驻占 10 个（`UserCode/Drivers/TFT_LCD/graphics.c:18` 的 `GFX_FILE_CACHE_NUM`）。覆盖写/删除/重命名前必须先请图形层释放（`UserCode/Task/APP/SerialCoreTask/FileService.c:100-113`）。

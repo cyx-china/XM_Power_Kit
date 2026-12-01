@@ -50,8 +50,8 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static void Param_MutexInit(void)` | `UserDefineManage.c:197` | 懒创建 `Param_Mutex`（`osMutexNew`） |
-| `static void Param_Lock(void)` | `UserDefineManage.c:204` | init 后 `osMutexAcquire(..., osWaitForever)` |
+| `static void Param_Lock(void)` | `UserDefineManage.c:193` | 转调 `FsGuard_Take()`（递归互斥量，全工程 FATFS 序列共用一把锁） |
+| `static void Param_Unlock(void)` | `UserDefineManage.c:198` | 转调 `FsGuard_Give()` |
 | `static void Param_Unlock(void)` | `UserDefineManage.c:212` | `osMutexRelease` |
 | `static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)` | `UserDefineManage.c:224` | 先 `UserParam = UserParamDefault` → `f_open` 读文件 → 按 `br/4` 项查表覆盖 → 文件短于 248 时回写补齐 |
 | `static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(id, value)` | `UserDefineManage.c:290` | `f_open(FA_OPEN_EXISTING|FA_WRITE)` → `f_lseek(id*4)` → 写 4 字节（2 字节类型高 2 字节补 0） |
@@ -193,7 +193,7 @@
 
 - **枚举、结构体、`param_desc_table`、bootloader 默认值镜像四处必须逐项对齐**。`param_desc_table`（`UserDefineManage.c:105`）按枚举顺序**位置初始化**，没有指定下标；插一项在中间 = 之后所有参数错位且不报警。
 - **`PARAM_LAST_CALIBRATION` 固定为 `DMM_Res_R2K`**（`UserDefineManage.c:178`）：`UserParam_ResetCalibrationDefaults` 只重置 0..48，屏幕/风扇/蜂鸣器等设置在"恢复校准参数"时保持不变。**新增校准参数必须放在 48 之前**，否则"只恢复校准"会漏掉它。
-- **不要用 `Flash_MutexHandle` 保护参数文件**（`UserDefineManage.c:187`–`189`）：`diskio.c` 内部会获取 `Flash_Mutex`，且它是非递归互斥量，外层再拿会立刻自锁。本文件用自己的 `Param_Mutex`。同理，**所有公开接口内部已是"加锁 + `_NoLock`"结构，禁止在持锁区间里调用其它公开接口**。
+- **不要用 `Flash_MutexHandle` 保护参数文件**（`UserDefineManage.c:187`–`189`）：`diskio.c` 内部会获取 `Flash_Mutex`，且它是非递归互斥量，外层再拿会立刻自锁。本文件走全局的 `FsGuard`（递归锁，其它模块也用它，见 docs/UserCode/Utils/fs_guard.md）。同理，**所有公开接口内部已是"加锁 + `_NoLock`"结构，禁止在持锁区间里调用其它公开接口**。
 - 所有接口共享同一个全局 `fil`（`InitTask.c:41`）：`open → lseek → write → close` 必须整体原子，`FF_FS_REENTRANT` 只保证单次 `f_*` 互斥，保证不了序列（`.c:181`–`190` 注释）。
 - `UserParam_UpdateSingle` **只写文件不改 `UserParam`**（`.c:290`–`332` 全函数没有 `current_ptr` 写入）。要"改了就生效"必须同时改 `UserParam.xxx`，或走 `UserParam_LoadAllValues`。
 - `UserParam_ResetToDefault` 同理：注释明说"内存中的 `UserParam` 保持原样，仅修改文件"（`.c:336`）。GUI 用的是 `ResetCalibrationDefaults`/`ResetAllDefaults`（这两个才同时改内存）。

@@ -13,7 +13,7 @@
 5. **文件格式固定**：62 × 4 = 248 字节、无头、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:312`、`353`、`441`）。上位机协议 `CMD_PARAM_SET` 要求长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:125`）。
 6. **新增参数只能追加到末尾**：加载时只覆盖 `br/4` 项，其余保留默认值（`UserDefineManage.c:243`–`280`）。中间插入 = 旧文件被误读。
 7. **"恢复校准参数"的边界写死为 `DMM_Res_R2K`**（`UserDefineManage.c:178` `PARAM_LAST_CALIBRATION`）；新校准参数必须放在它之前。
-8. **参数模块禁用 `Flash_MutexHandle`**：`UserDefineManage.c:187`–`189` 明确说明 `diskio.c` 内部会获取非递归的 `Flash_Mutex`，外层再拿必然自锁；本模块使用私有 `Param_Mutex`（`UserDefineManage.c:191`）。
+8. **参数模块禁用 `Flash_MutexHandle`**：`UserDefineManage.c:187`–`189` 明确说明 `diskio.c` 内部会获取非递归的 `Flash_Mutex`，外层再拿必然自锁；本模块走全局的 `FsGuard`（`UserDefineManage.c:193-201`，递归互斥量，见 docs/UserCode/Utils/fs_guard.md）。
 9. **`InitTask` 的 `Sys_Init` 里不能调用 `UserParam_SaveAllValues()`**：`UserDefineManage.c:224`–`282` 的加载与 `OtaService.c:240`–`243` 的告诫——加载前 `UserParam` 还是全 0，保存会把文件清零。
 
 ## 二、启动顺序与 OTA

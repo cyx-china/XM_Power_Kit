@@ -20,6 +20,7 @@
 | P0-18 | DPS 扫描模式完全关闭保护 | DPS / DpsSafety | 已修复·已上板验证（1.2 倍仍 30ms 切断） | 2026-12-01 |
 | P0-20 | 校准失败仍可保存坏系数 | CAL / DPS_Calibrate | 已修复·已上板验证（保存门控+DAC 换算） | 2026-12-01 |
 | P0-17 | 蓝牙 DMA 接收「正好写满一圈」时整圈丢包 | SerialLink / 协议链路 | 已修复·已上板自检（指针算术 5 组） | 2026-12-01 |
+| P0-02 | FATFS 全局 fil / res / br 跨任务共享 | 参数 / 图形 / 文件服务 | 已修复·已上板并发压测（400 轮 0 失败） | 2026-12-01 |
 
 ---
 
@@ -1053,3 +1054,71 @@ if (pos == s_bt_rx_pos) return;                        /* 认为没有新数据 
 - **`s_bt_overflow` 目前无读者**，只能调试器看。它是判断链路丢包的唯一线索，建议后续在 `CMD_SYS_INFO` 或诊断页暴露。
 - **DMA1_Stream1 被独占且新开了中断**：任何新增使用 DMA1 Stream1 的代码都会与蓝牙接收抢流。
 - `bt_rx_drain()` 现在被两个中断（USART3 IDLE、DMA1_Stream1）调用，两者的 NVIC 优先级必须保持一致（都是 6），否则会出现重入。
+
+---
+
+## P0-02 FATFS 全局 fil / res / br 跨任务共享
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-02
+- **状态**：代码已修复，**已上板并发压测**（400 轮参数写入 + 读回校验，GUI 同时刷新，0 失败）
+- **涉及文件**：`UserCode/Utils/fs_guard.c`（新增）、`UserCode/Utils/fs_guard.h`（新增）、`UserCode/Manager/UserDefineManage.c`、`UserCode/Drivers/TFT_LCD/graphics.c`、`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c`、`UserCode/Task/InitTask.c`、`UserCode/os_handles.h`
+
+### 1. 问题
+
+参数保存（SerialCoreTask / InitTask）、图片与字模绘制（GuiTask）、串口文件服务与 OTA 三条路径共用同一组 FATFS 对象：
+
+```c
+FATFS fs;   FIL fil;    FRESULT res;    UINT br;    // InitTask.c:40
+UINT bw;                                             // UserDefineManage.c:94
+```
+
+`os_handles.h` 还把 `fil`/`res`/`br` 声明成 extern 给全工程用。轻则图片花屏，重则参数被写坏（`br` 被另一个任务改成别的值后，`f_read` 的返回值校验失效）。
+
+### 2. 根因
+
+1. **共享的可变全局对象**：`FIL` 是被 `f_open` 重置的句柄，`UINT br/bw` 是调用方提供的接收变量。两个任务并发使用，FATFS 层面不报错，数据层面互相覆盖。
+2. **`FF_FS_REENTRANT=1` 不是万能的**：`FATFS/ffconf.h:61` 只保证**单次** `f_*` 调用互斥，保证不了 `open → lseek → read/write → close` 这条多步序列（中间可能被别的任务的 `f_open` 插入）。
+3. 只有参数模块有 `Param_Mutex`，图形层与文件服务完全没有互斥。
+
+### 3. 改动
+
+**新增 `UserCode/Utils/fs_guard.c/.h`**：一把 `osMutexRecursive` 的全局互斥量，`FsGuard_Take()/FsGuard_Give()`。递归是刻意的——串口任务持锁处理命令时，内部还会调 `UserParam_LoadAllValues()`（它自己也取锁），非递归会自锁。
+
+**消除全局对象**：
+
+- `InitTask.c` 只保留 `FATFS fs;`（卷对象可以共享），`f_mount` 改用局部 `FRESULT mount_res`；
+- `os_handles.h` 删掉 `extern FIL fil / FRESULT res / UINT br`；
+- `UserDefineManage.c` 删掉 `UINT bw;`，6 个 `*_NoLock` 函数各自声明 `FIL fil; FRESULT res; UINT br/bw;` 局部变量；
+- `graphics.c` 的 `GFX_DrawImage` 与 `gfx_glyph_get` 的 `br` 改为局部。
+
+**把序列包进锁**：
+
+| 位置 | 保护范围 |
+|---|---|
+| `UserDefineManage.c:193-201` | `Param_Lock/Unlock` 改为转调 `FsGuard_*`，覆盖全部参数文件读写 |
+| `graphics.c:69` / `graphics.c:819` / `graphics.c:666` / `graphics.c:942` | `gfx_file_get`（含句柄淘汰）、字模 `f_lseek+f_read`、`GFX_DrawImage` 全程、`GFX_ServiceCacheInvalidate` |
+| `SerialCoreTask.c:176/193/209` | `CMD_PARAM_*`、`CMD_FS_*`（`FileService_Handle`）、`CMD_OTA_*`（`Ota_Handle`）分发 |
+| `SerialCoreTask.c:48/70` | `bt_cfg_load` / `bt_cfg_save` |
+
+锁序固定 **`FsGuard → Flash_Mutex`**：`FATFS/diskio.c` 每次扇区读写内部会取非递归的 `Flash_Mutex`，所以绝不能反过来先拿 `Flash_Mutex` 再调 `f_*`。
+
+### 4. 验证（上板）
+
+`build/tools/fs_stress.py`：把 `0:/uparam.bin` 当前 248 字节读出来当基准，循环 `CMD_PARAM_SET`（写 248B）+ `CMD_PARAM_GET`（读回比对），每 5 轮再插一次字库文件读取；期间 GUI 一直在首页刷新字体，也就是 **GuiTask 每帧都在 `f_open`/`f_read` 字模文件**，与参数保存真正并发。
+
+| 轮次 | 结果 |
+|---|---|
+| 100 轮（33.4s） | failures=0，最终文件与基准逐字节相同 |
+| 300 轮（101.1s） | failures=0，最终文件与基准逐字节相同，压测后 `CMD_SYS_INFO` 仍正常 |
+
+### 5. 构建
+
+- text **174524**（P0-17 后 174492，+32）/ data 33544 / bss **72544**（-56，全局对象搬到了栈上）。
+- `FIL` 约 56 字节，放栈上对 InitTask / SerialCoreTask 的栈余量无影响（`FileService` 早就用局部 `FIL`）。
+
+### 6. 遗留与注意
+
+- **持锁期间会等 LCD DMA**：`GFX_DrawImage` 在锁内刷新（`graphics.c:705`），大图会让参数保存在 GUI 任务后面排队几十毫秒。实测无异常，但不要为了这点延迟把锁拆细。
+- **没有超时兜底**：`osWaitForever` 一旦有任务持锁后死掉，其它任务会一直阻塞——由 P0-05（看门狗）兜底。
+- **同一条命令写两次参数**的老问题（`Write_Current_Data` + `UserParam_LoadAllValues`）仍在，只是现在都在同一把锁内；等 P0-03（双槽 + CRC）重写时收敛。
+- `docs/INDEX.json` 的行号已用新增的 `build/tools/refresh_index.py` 全量重算（302 条），因为本轮多个文件的函数行号整体位移。

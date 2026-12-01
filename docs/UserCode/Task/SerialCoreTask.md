@@ -92,5 +92,5 @@
 ## 六、待确认
 
 - `CMD_SYS_INFO` 不校验 `req->len`；`CMD_PARAM_GET` 的 `kind` 只认 `==1` 为默认值，其它值一律当当前值。
-- `Serial_HandleParam` 的 SET 分支调 `UserParam_LoadAllValues()`：该函数内部走 `Param_Mutex`，而 `Write_Current_Data` 已在自己内部加/解锁，两次加锁是串行的、不会自锁，但参数文件可能被写两次，确认是否为有意设计。
+- `Serial_HandleParam` 的 SET 分支调 `UserParam_LoadAllValues()`：该函数内部经 `Param_Lock` 取 `FsGuard`（递归锁），`Write_Current_Data` 也在自己内部取锁，嵌套不会自锁；但同一条命令会把参数文件写两次（先 SET 落盘、再 LoadAllValues 补齐/重置），确认是否为有意设计（P0-03 双槽重写时收敛）。
 - `V7上位机/worker.py:223` 提示「设备端不能删非空目录」——固件确实只调 `f_unlink`（`FileService.c:330`），递归删除由上位机 `filetree.build_delete_plan` + 逐条 `fs_delete` 完成，**固件没有递归删除命令**。

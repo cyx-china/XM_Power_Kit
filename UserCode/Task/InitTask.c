@@ -37,7 +37,7 @@
 #include "SerialCoreTask.h"
 #include "OtaService.h"
 
-FATFS fs;   FIL fil;    FRESULT res;    UINT br;    // Fatfs所需的全局变量
+FATFS fs;   // Fatfs 卷对象（共享；FIL/FRESULT/UINT 一律函数内局部，见 os_handles.h 的说明）
 
 INA226_HandleTypeDef hina226_input;                 // INA226设备句柄，定义在InputCollectTask.h中
 
@@ -178,8 +178,8 @@ static bool Sys_Init(void) {
   }
 
   // 挂载文件系统
-  res = f_mount(&fs, "0:", 1);
-  if (res != FR_OK) {
+  FRESULT mount_res = f_mount(&fs, "0:", 1);
+  if (mount_res != FR_OK) {
     Fatfs_pass = false; // 挂载失败
     pass = false;
   } else {

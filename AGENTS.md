@@ -135,6 +135,7 @@
 | 组件 | 文档 | 行数 | 函数 |
 |---|---|---|---|
 | format | [UserCode/Utils/format.md](docs/UserCode/Utils/format.md) | 71 | 6 |
+| fs_guard | [UserCode/Utils/fs_guard.md](docs/UserCode/Utils/fs_guard.md) | 47 | 3 |
 
 ### 全局头文件
 

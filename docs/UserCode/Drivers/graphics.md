@@ -79,6 +79,6 @@
 
 ## 六、待确认
 
-- `graphics.c:691` 使用了 `br`，但本文件内看不到 `UINT br` 的定义；它应来自 `ff.h` 之外的某处（`InitTask.c:40` 定义了全局 `br`）——跨文件全局变量依赖，非常隐蔽。
+- 2026-12-01（P0-02）已修复：`br` 改为 `GFX_DrawImage` / `gfx_glyph_get` 的局部变量；所有 FATFS 序列（`gfx_file_get` 的句柄淘汰、字模 `f_lseek+f_read`、`GFX_DrawImage` 全程、`GFX_ServiceCacheInvalidate`）都包在 `FsGuard_Take/Give` 里，见 docs/UserCode/Utils/fs_guard.md。
 - `GFX_DrawDottedLine` 的 `interval`/`dot_num` 单位是"像素"，`lcd_draw_dotted_line` 的注释只写了"间隔/点数"，调用方需按像素理解。
 - `graphics.c:150` 的 `GFX_ClearScreen` 把坐标写死为 319/239，与 `LCD_COLUMN_COUNT/LCD_LINE_COUNT` 重复定义，换屏要同时改两处。

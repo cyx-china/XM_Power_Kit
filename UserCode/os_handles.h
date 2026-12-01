@@ -57,10 +57,9 @@ extern osMessageQueueId_t KeyEventQueueHandle;    // 按键事件消息队列 (A
 extern osMessageQueueId_t BeezerQueueHandle;      // 蜂鸣器消息队列
 extern osMessageQueueId_t SerialReqQueueHandle;   // 上位机请求队列（ProtoFrame_t）
 // ============================= FileSystem_Handles =============================//
+/* P0-02：只保留卷对象 fs。FIL/FRESULT/UINT 一律用函数内局部变量，
+ * 全局共享会被并发任务互相覆盖（FATFS 的 FF_FS_REENTRANT 只保护单次调用）。 */
 extern FATFS fs;
-extern FIL fil;
-extern FRESULT res;
-extern UINT br;
 
 
 #endif //XM_POWER_KIT_OS_HANDLES_H

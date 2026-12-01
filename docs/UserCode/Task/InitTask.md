@@ -20,7 +20,7 @@
 | `htmp102_dcdc` | 全局 `TMP102_HandleTypeDef` | `InitTask.c:44` | DCDC 温度传感器句柄（extern 于 `SensorTask.c:35`） |
 | `hmcp4725_DC` | 全局 `MCP4725_HandleTypeDef` | `InitTask.c:46` | 数控电源 DAC，挂在 **I2C3**（extern 于 `UserTask.h:41`） |
 | `hmcp4725_OSC` | 全局 `MCP4725_HandleTypeDef` | `InitTask.c:47` | 波形发生器 DAC，挂在 **I2C1**（extern 于 `UserTask.h:42`） |
-| `fs` / `fil` / `res` / `br` | 全局 FATFS 对象 | `InitTask.c:40` | 与 `os_handles.h:60`–`63` 的 extern 声明对应，**全工程共用同一个 `fil`** |
+| `fs` | 全局 FATFS 卷对象 | `InitTask.c:40` | 全工程共享；P0-02 起 `fil`/`res`/`br` 已删除，一律函数内局部，多步序列由 `FsGuard` 串行化 |
 | `Flash_pass` … `UserParam_pass` | 7 个 `bool` | `InitTask.c:49`–`55` | 各环节初始化结果，失败时保持 `false` 直到死循环 |
 
 ## 三、函数表

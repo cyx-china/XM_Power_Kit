@@ -12,6 +12,7 @@
 #include "ST7789.h"
 #include "font.h"
 #include "os_handles.h"
+#include "Utils/fs_guard.h"
 // -------------------------- 字体/图片文件句柄常驻缓存 -------------------------- //
 // 一次 f_open 需要多次通过 SPI 读取目录项与 FAT，而文字/图片绘制是最高频的路径，
 // 因此这里把用到的文件常驻打开，绘制时只做 seek/read，不再反复开关文件。
@@ -64,9 +65,13 @@ static uint8_t          blend_lut_valid;
 static FIL *gfx_file_get(const char *path) {
     if (path == NULL) { return NULL; }
 
+    /* 打开/淘汰常驻句柄会动 FATFS 的打开文件表，必须与其它模块的 f_* 序列互斥 (P0-02) */
+    (void) FsGuard_Take();
+
     for (uint8_t i = 0; i < GFX_FILE_CACHE_NUM; i++) {
         if (file_handles[i].used && strcmp(file_handles[i].path, path) == 0) {
             file_handles[i].stamp = ++file_stamp;
+            FsGuard_Give();
             return &file_handles[i].fil;
         }
     }
@@ -92,12 +97,13 @@ static FIL *gfx_file_get(const char *path) {
                 file_handles[i].stamp = 0;
             }
         }
-        if (f_open(&file_handles[slot].fil, path, FA_READ) != FR_OK) { return NULL; }
+        if (f_open(&file_handles[slot].fil, path, FA_READ) != FR_OK) { FsGuard_Give(); return NULL; }
     }
 
     file_handles[slot].path  = path;
     file_handles[slot].stamp = ++file_stamp;
     file_handles[slot].used  = 1;
+    FsGuard_Give();
     return &file_handles[slot].fil;
 }
 // -------------------------- 定义&声明 -------------------------- //
@@ -656,9 +662,12 @@ void GFX_DrawImage(const ImageInfo *pic, uint16_t x, uint16_t y) {
 
     // 图片只在切页时绘制，不占用字体缓存槽位
     static FIL image_fil;
-    if (f_open(&image_fil, pic->path, FA_READ) != FR_OK) { return; }
+    UINT br = 0U;
+    (void) FsGuard_Take();   // open -> lseek -> read -> close 整段互斥 (P0-02)
+    if (f_open(&image_fil, pic->path, FA_READ) != FR_OK) { FsGuard_Give(); return; }
     if (f_size(&image_fil) != total_bytes) {
         f_close(&image_fil);
+        FsGuard_Give();
         return;
     }
 
@@ -670,6 +679,7 @@ void GFX_DrawImage(const ImageInfo *pic, uint16_t x, uint16_t y) {
     if (buffer_size < row_bytes) { buffer_size = row_bytes; } // 至少能装下一行
     if (buffer_size > sizeof(pixel_flush_buf)) {
         f_close(&image_fil);
+        FsGuard_Give();
         return; // 图片单行超出缓冲
     }
     if (total_bytes < buffer_size) { buffer_size = total_bytes; }
@@ -700,6 +710,7 @@ void GFX_DrawImage(const ImageInfo *pic, uint16_t x, uint16_t y) {
     }
 
     f_close(&image_fil);
+    FsGuard_Give();
 }
 // -------------------------- 文字绘制 -------------------------- //
 // 获取utf-8编码的编码有效长度
@@ -802,12 +813,15 @@ static const uint8_t *gfx_glyph_get(const FontInfo *font, uint16_t index) {
         gfx_glyph_remove(oldest);
     }
 
+    UINT br = 0U;
     FIL *fp = gfx_file_get(font->path);
     if (fp == NULL) { return NULL; }
-    if (f_lseek(fp, (FSIZE_t) index * size) != FR_OK) { return NULL; }
+    if (f_lseek(fp, (FSIZE_t) index * size) != FR_OK) { FsGuard_Give(); return NULL; }
 
     uint8_t *dst = &glyph_pool[glyph_pool_used];
-    if (f_read(fp, dst, size, &br) != FR_OK || br != size) { return NULL; }
+    FRESULT fr = f_read(fp, dst, size, &br);
+    FsGuard_Give();
+    if (fr != FR_OK || br != size) { return NULL; }
 
     glyph_entries[glyph_count].font   = font;
     glyph_entries[glyph_count].index  = index;
@@ -925,6 +939,7 @@ void GFX_ServiceCacheInvalidate(void) {
         return;
     }
 
+    (void) FsGuard_Take();
     for (uint8_t i = 0; i < GFX_FILE_CACHE_NUM; i++) {
         if (file_handles[i].used) {
             (void)f_close(&file_handles[i].fil);
@@ -934,6 +949,7 @@ void GFX_ServiceCacheInvalidate(void) {
         }
     }
     file_stamp = 0;
+    FsGuard_Give();
 
     glyph_count = 0;
     glyph_pool_used = 0;

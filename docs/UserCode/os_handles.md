@@ -64,7 +64,7 @@
 | `fs` | `os_handles.h:60` | `InitTask.c:40` | FATFS 工作区，全局唯一 |
 | `fil` | `os_handles.h:61` | `InitTask.c:40` | FATFS 文件对象，**全工程共用** |
 | `res` | `os_handles.h:62` | `InitTask.c:40` | 最近一次 `f_*` 返回值 |
-| `br` | `os_handles.h:63` | `InitTask.c:40` | 最近一次读取字节数 |
+| （已删除） | — | — | P0-02 起 `fil`/`res`/`br` 不再是全局对象，一律用函数内局部变量 |
 
 ## 四、依赖关系
 

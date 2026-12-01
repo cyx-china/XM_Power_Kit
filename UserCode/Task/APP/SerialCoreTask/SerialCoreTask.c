@@ -25,6 +25,7 @@
 #include "stm32f4xx_hal.h"
 #include "UserDefineManage.h"
 #include "UserTask.h"
+#include "Utils/fs_guard.h"
 
 #define BT_CFG_PATH     "0:/btcfg.bin"
 #define BT_CFG_DEFAULT  115200U
@@ -44,11 +45,14 @@ static void bt_cfg_load(void) {
     UINT  br = 0U;
     uint8_t buf[4];
 
+    (void) FsGuard_Take();
     if (f_open(&fil, BT_CFG_PATH, FA_READ) != FR_OK) {
+        FsGuard_Give();
         return;
     }
     FRESULT fr = f_read(&fil, buf, 4U, &br);
     (void)f_close(&fil);
+    FsGuard_Give();
     if (fr != FR_OK || br != 4U) {
         return;
     }
@@ -63,12 +67,15 @@ static void bt_cfg_save(uint32_t baud) {
     UINT  bw = 0U;
     uint8_t buf[4];
 
+    (void) FsGuard_Take();
     if (f_open(&fil, BT_CFG_PATH, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+        FsGuard_Give();
         return;
     }
     (void)ser_put_u32(buf, baud);
     (void)f_write(&fil, buf, 4U, &bw);
     (void)f_close(&fil);
+    FsGuard_Give();
 }
 
 /* ============================ 命令：设备信息 ============================ */
@@ -166,7 +173,9 @@ static void Serial_Handle(const ProtoFrame_t *req) {
 
         case CMD_PARAM_GET:
         case CMD_PARAM_SET:
+            (void) FsGuard_Take();      /* 参数读写会碰 uparam.bin (P0-02) */
             Serial_HandleParam(req);
+            FsGuard_Give();
             break;
 
         case CMD_FS_LIST:
@@ -179,7 +188,11 @@ static void Serial_Handle(const ProtoFrame_t *req) {
         case CMD_FS_INFO:
         case CMD_FS_SYNC: {
             uint16_t dlen = 0U;
-            uint8_t  st = FileService_Handle(req, &s_rsp[1], &dlen);
+            uint8_t  st;
+            /* 文件服务的 "open -> read/write -> close" 序列与参数、图形层共用一把锁 (P0-02) */
+            (void) FsGuard_Take();
+            st = FileService_Handle(req, &s_rsp[1], &dlen);
+            FsGuard_Give();
             Serial_ReplyStatus(req, st, dlen);
             break;
         }
@@ -191,7 +204,11 @@ static void Serial_Handle(const ProtoFrame_t *req) {
         case CMD_OTA_ABORT:
         case CMD_OTA_ROLLBACK: {
             uint16_t dlen = 0U;
-            uint8_t  st = Ota_Handle(req, &s_rsp[1], &dlen);
+            uint8_t  st;
+            /* OTA 读写固件文件期间不能被别的任务的 f_* 插进来 (P0-02) */
+            (void) FsGuard_Take();
+            st = Ota_Handle(req, &s_rsp[1], &dlen);
+            FsGuard_Give();
             Serial_ReplyStatus(req, st, dlen);
             break;
         }

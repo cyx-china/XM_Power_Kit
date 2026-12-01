@@ -10,6 +10,7 @@
 #include "freertos_os2.h"
 #include "ff.h"  // FATFS核心头文件
 #include "cmsis_os2.h"
+#include "Utils/fs_guard.h"
 
 // -------------------------- 全局变量定义 --------------------------
 // 用户自定义参数默认值表
@@ -91,7 +92,6 @@ const UserParamType_t UserParamDefault = {
 // 实际参数值结构体
 UserParamType_t UserParam = {0};
 
-UINT bw;
 
 // -------------------------- 参数描述表 --------------------------
 // 参数描述结构体：存储每个参数的长度、默认值指针、当前值指针
@@ -179,42 +179,29 @@ static const ParamDesc_t param_desc_table[Param_Number] = {
 
 // -------------------------- 核心函数实现 --------------------------
 /*
- * 参数备份文件 uparam.bin 的访问保护
- * 所有参数读写函数共用同一个全局 fil 对象，而 "open → lseek → write → close" 这一整段
- * 必须原子完成，否则第二个任务的 f_open 会把第一个任务正在使用的文件对象重置掉。
- * FATFS 的 FF_FS_REENTRANT 只保证单次 f_* 调用互斥，保证不了这里的多步序列。
+ * 参数备份文件 uparam.bin 的访问保护（P0-02）
+ *
+ * "open -> lseek -> write -> close" 这一整段必须原子完成，否则其它模块的 f_open
+ * 会插进来把 FIL 对象与共享的字节计数改掉。FATFS 的 FF_FS_REENTRANT 只保证单次
+ * f_* 调用互斥，保证不了多步序列，所以这里统一走 FsGuard（递归互斥量，与图形层、
+ * 串口文件服务共用同一把锁，见 Utils/fs_guard.h）。
  *
  * 注意：不能用 Flash_Mutex 来保护——FATFS/diskio.c 的底层读写内部也会获取 Flash_Mutex
  *      （非递归互斥量），在外层再获取会立刻自锁。
- * 因此这里用一个专门的非递归互斥量，内部实现统一走 *_NoLock 版本，加锁只发生在公开包装里。
+ * 因此这里用一个专门的递归互斥量，内部实现统一走 *_NoLock 版本，加锁只发生在公开包装里。
  */
-static osMutexId_t Param_Mutex = NULL;
-
-static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void);   // 前置声明：LoadAllValues 内部会调用
-static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void);    // 前置声明：LoadAllValues 补齐旧文件时会调用
-
-// 首次调用发生在 InitTask 的参数加载阶段（此时还没有其它任务访问参数文件），之后不再创建
-static void Param_MutexInit(void)
-{
-    if (Param_Mutex == NULL) {
-        Param_Mutex = osMutexNew(NULL);
-    }
-}
-
 static void Param_Lock(void)
 {
-    Param_MutexInit();
-    if (Param_Mutex != NULL) {
-        osMutexAcquire(Param_Mutex, osWaitForever);
-    }
+    (void) FsGuard_Take();
 }
 
 static void Param_Unlock(void)
 {
-    if (Param_Mutex != NULL) {
-        osMutexRelease(Param_Mutex);
-    }
+    FsGuard_Give();
 }
+
+static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void);   // 前置声明：LoadAllValues 内部会调用
+static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void);    // 前置声明：LoadAllValues 补齐旧文件时会调用
 
 /**
  * @brief  从配置文件加载所有参数到UserParam结构体
@@ -223,6 +210,9 @@ static void Param_Unlock(void)
  */
 static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    br;
     // 先赋值默认值，防止加载失败后参数为空
     UserParam = UserParamDefault;
 
@@ -289,6 +279,9 @@ static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
  */
 static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(UserParamType_e id, const void *value)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    bw;
     //校验参数ID合法性
     if (id >= Param_Number) {
         return HAL_ERROR;
@@ -338,6 +331,9 @@ static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(UserParamType_e id, const
  */
 static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    bw;
     // 打开/创建配置文件（覆盖模式）
     res = f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE);
     if (res != FR_OK) {
@@ -384,6 +380,9 @@ static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void)
  */
 static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    bw;
     // 打开/创建配置文件（覆盖模式）
     res = f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE);
     if (res != FR_OK) {
@@ -467,6 +466,9 @@ HAL_StatusTypeDef Process_Default_Data(uint8_t *buf)
  */
 static HAL_StatusTypeDef Process_Current_Data_NoLock(uint8_t* buf)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    br;
     // 1. 校验缓冲区指针有效性
     if (buf == NULL) {
         return HAL_ERROR;
@@ -507,6 +509,9 @@ static HAL_StatusTypeDef Process_Current_Data_NoLock(uint8_t* buf)
  */
 static HAL_StatusTypeDef Write_Current_Data_NoLock(uint8_t *buf, uint32_t len)
 {
+    FIL     fil;
+    FRESULT res;
+    UINT    bw;
     // 输入参数有效性校验
     // - 缓冲区指针非空
     // - 写入长度大于0且不超过参数总字节数（避免文件数据溢出/不完整）

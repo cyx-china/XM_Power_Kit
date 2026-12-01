@@ -21,7 +21,7 @@ STM32F407**VE**（Flash 512KB / SRAM 128KB + 64KB CCM）+ W25Q256/W25Q128 外部
 | `UserCode/Drivers/` | 片外器件驱动 + 屏幕绘图 | [Flash](UserCode/Drivers/Flash.md)、[lcd_draw_api](UserCode/Drivers/lcd_draw_api.md)、[graphics](UserCode/Drivers/graphics.md) |
 | `UserCode/Gui/` | 自研 GUI 框架与页面 | [gui](UserCode/Gui/gui.md)、[gui_core](UserCode/Gui/gui_core.md) |
 | `UserCode/Manager/` | 参数持久化、通道切换 | [UserDefineManage](UserCode/Manager/UserDefineManage.md)、[SwitchManager](UserCode/Manager/SwitchManager.md) |
-| `UserCode/Utils/` | 定点格式化等工具 | [format](UserCode/Utils/format.md) |
+| `UserCode/Utils/` | 定点格式化、FATFS 序列互斥等工具 | [format](UserCode/Utils/format.md)、[fs_guard](UserCode/Utils/fs_guard.md) |
 | `UserCode/os_handles.h` | 全局 RTOS 句柄声明 | [os_handles](UserCode/os_handles.md) |
 | `Bootloader/` | 0x08000000 处的裸机启动层 | [Bootloader 总览](Bootloader/_OVERVIEW.md) |
 | `Core/`、`Drivers/STM32F4xx_HAL_Driver`、`Middlewares/`、`FATFS/`、`USB_DEVICE/` | CubeMX 生成 / 第三方，**不写文档** | —— |
