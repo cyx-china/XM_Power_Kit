@@ -12,8 +12,8 @@
 | P0-01 | ADC 时钟使能顺序错误 + 重配前未复位句柄（DPS / DMM / DSO 三处） | DPS / DMM / DSO / Core | 已修复·已上板验证（DPS 入页配置正确） | 2026-11-30 ~ 12-01 |
 | P0-16 | AWG 波形库负向钳位是死代码 | AWG / Algorithm | 已修复·上板对照（本平台无可观测差异，属 UB/告警清理） | 2026-12-01 |
 | P0-15 | DSO 软件触发微调的循环上界是魔法数字 | DSO | 已修复·已上板自检（边界统计） | 2026-12-01 |
-| P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（等 bootloader 批量验证） | 2026-12-01 |
-| P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·未上板（需注入 close 失败） | 2026-12-01 |
+| P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（守卫分支协议不可达，靠代码审查 + 正路径实机无回归） | 2026-12-01 |
+| P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·已上板（close_strict；全流程 OTA 实测通过，失败注入未做） | 2026-12-01 ~ 12-02 |
 | P0-14 | DMM 二极管/电阻计算的除零与 NaN | DMM | 已修复·已上板验证判定函数（10 组边界输入） | 2026-12-01 |
 | P0-06 | Error_Handler 只闪灯不死机复位 | 系统 / main | 已修复·已上板验证（注入错误→记录→复位→恢复） | 2026-12-01 |
 | P0-19 | DPS 写 DAC 失败仍继续上电 | DPS / DpsCoreTask | 已修复·已上板验证（NACK 注入→不合闸） | 2026-12-01 |
@@ -1610,3 +1610,11 @@ if (!fs_ok && flash_ok) { Boot_Fs_Format(); }
 - **`program()` 若在 `Boot_State_Save` 失败返回 false**：内部 Flash 已是新镜像、记录还是旧的 → 下次启动判定无效。此时可用 PREV 恢复或擦状态区兜底（已写进 `boot_ota.md` 待确认）。
 - **三项一起提交**：P0-10/11/12 共用 `boot_record_t`（56→64 B）与状态区布局，拆开提交会出现「编译过但结构不匹配」的中间态，因此合成一个提交（commit 消息逐项列出）。
 - 文档已同步：`docs/Bootloader/boot_state.md`（全量重写：日志布局/函数表/约束）、`boot_app.md`（CRC 校验）、`boot_ota.md`（`app_crc` 写入）、`boot_h.md`（结构体/API 索引）、`_OVERVIEW.md`、`docs/UserCode/Task/OtaService.md`（日志扫描/回滚校验/行号）、`docs/_constraints_bootloader.md`（+3 条）、`docs/_constraints_serial.md`（+2 条）、`docs/INDEX.json`（800 函数、约束 437 条）。
+
+## 补记：P0-09 / P0-13 的实机覆盖情况（2026-12-02）
+
+P0-09 与 P0-13 早先标记为「未上板」。随着 P0-10 / P0-11 / P0-12 的实机 OTA 链路跑通（commit `25563be`），这两项的实际覆盖情况更新如下：
+
+- **P0-09（`f_close` 返回值）**：`ota_commit` 现在走 `close_strict()`（`OtaService.c:427`），`write_req`（:218）、`snapshot_current`（:259）、`write_bootok`（:194）也都改成严格检查。**正路径**已随两次完整 OTA（178 056 B，`COMMIT status 0`）在实机验证；**失败注入未做**（没有可靠手段让 FatFs 的 `f_close` 单独失败），负路径仍靠代码审查。
+- **P0-13（bootloader 应答缓冲 513 B）**：守卫断言的是「`data_len + 1 ≤ 512`」，而协议里所有 FS 命令的单帧数据上限是 432 B（`FS_CHUNK_MAX`）、`SYS_INFO` 43 B，**正常命令构造不出 512 B 应答**，因此这条分支在实机上不可达，无法做黑盒验证；本次 OTA 全流程与维护模式 `SYS_INFO` 应答已验证正常路径无回归。
+- 以上两点的结论：**代码已修、正路径已实机覆盖、负路径为防御性代码不可注入**。
