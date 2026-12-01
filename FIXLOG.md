@@ -19,6 +19,7 @@
 | P0-19 | DPS 写 DAC 失败仍继续上电 | DPS / DpsCoreTask | 已修复·已上板验证（NACK 注入→不合闸） | 2026-12-01 |
 | P0-18 | DPS 扫描模式完全关闭保护 | DPS / DpsSafety | 已修复·已上板验证（1.2 倍仍 30ms 切断） | 2026-12-01 |
 | P0-20 | 校准失败仍可保存坏系数 | CAL / DPS_Calibrate | 已修复·已上板验证（保存门控+DAC 换算） | 2026-12-01 |
+| P0-17 | 蓝牙 DMA 接收「正好写满一圈」时整圈丢包 | SerialLink / 协议链路 | 已修复·已上板自检（指针算术 5 组） | 2026-12-01 |
 
 ---
 
@@ -989,3 +990,66 @@ mode = 1;                        // 失败也进"保存态"
 - 失败后 `cal_state=FAIL`，界面上仍显示失败原因，再按 SET 重跑；没有再单独加"禁止保存"的提示文字（`DpsCal_FormatFailMsg` 已经说明失败原因）。
 - `PID_VoltageToDac()` 只做电压→DAC，不改 PID 内部状态；外部用完必须 `PID_InvalidateDacCache()`。
 
+---
+
+## P0-17 蓝牙 DMA 接收「正好写满一圈」时整圈丢包
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-17
+- **状态**：代码已修复，**已上板算术自检**（灌 NDTR/base/half 合成状态）；真实 1MB 蓝牙连续收包未测（无蓝牙对端）
+- **涉及文件**：`UserCode/Task/APP/SerialCoreTask/SerialLink.c`、`docs/UserCode/Task/SerialLink.md`、`docs/_constraints_serial.md`、`docs/INDEX.json`
+
+### 1. 问题
+
+蓝牙链路（USART3 + DMA1_Stream1 循环模式）在高吞吐连续收包时会**整圈 512 字节凭空消失**，且没有任何计数或告警，上位机只看到超时。
+
+### 2. 根因
+
+旧实现用「相对位置」推断 DMA 写指针：
+
+```c
+uint32_t pos = BT_RX_RING_SIZE - DMA1_Stream1->NDTR;   /* 0..511 */
+if (pos == s_bt_rx_pos) return;                        /* 认为没有新数据 */
+```
+
+两个缺陷叠加：
+
+1. **两次 drain 之间 DMA 恰好写满一圈**（512 字节）时，`pos` 与上次完全相同，函数判定「无新数据」直接返回，整圈被丢；超过一圈则被新数据静默覆盖。
+2. **只有 IDLE 中断触发 drain**。主机连续发送时 IDLE 可能很久不来，期间累计很容易超过一圈。
+
+### 3. 改动（`SerialLink.c`）
+
+改用「绝对字节计数 + DMA 半满/全满双中断」：
+
+| 符号 | 作用 |
+|---|---|
+| `s_bt_base_abs` / `s_bt_half` | DMA 当前半区起点（绝对计数）与所处半区（0=前半，1=后半） |
+| `s_bt_rd_abs` | 已喂给协议层的绝对计数 |
+| `s_bt_overflow` | 消费者跟不上时真正丢弃的字节数（诊断用） |
+| `bt_feed_abs(start_abs, len)` | `start = start_abs % 512`，绕回时拆成「尾部 + 头部」两段喂 `SerialProto_Feed(LINK_BT, ...)` |
+| `bt_rx_drain_ndtr(ndtr)` | `total = s_bt_base_abs + pos - (s_bt_half ? 256 : 0)`；`delta = total - s_bt_rd_abs`；`delta > 512` 时计 `s_bt_overflow += delta - 512` 并只喂最近 512 字节 |
+| `DMA1_Stream1_IRQHandler` | HT 事件 → `base += 256; half = 1`，TC 事件 → `base += 256; half = 0`，任一事件后 `bt_rx_drain()` |
+
+`bt_rx_start()` 同步改为 `CR = CHSEL(4) | MINC | CIRC | HTIE | TCIE`，并**先清零四个状态量再开 DMA**；`DMA1_Stream1` 与 `USART3` 的 NVIC 优先级都设 6（同优先级互不嵌套，`SerialProto_Feed` 的内部状态不会被两边同时改）。
+
+### 4. 验证
+
+**上板算术自检**（`g_bt_probe[8]`，直接灌合成 `NDTR/base/half`，探针已删）：
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 前进 100 字节 | rd=100, ovf=0 | `0x64` / `0` |
+| HT 事件后到 300 | rd=300 | `0x12C` |
+| TC 事件后绕回到 522 | rd=522 | `0x20A` |
+| **恰好一圈未 drain**（total=1034） | rd=1034, ovf=0（旧实现此处丢 512） | `0x40A` / `0` |
+| 超过一圈（total=1600） | rd=1600, ovf=54 | `0x640` / `0x36` |
+
+### 5. 构建
+
+- text **174492**（P0-20 后 174276，+216）/ data 33544 / bss 72600（+8）。
+
+### 6. 遗留与注意
+
+- **真实吞吐未测**：没有蓝牙对端，只验证了指针算术。整机连续性需要上位机通过蓝牙模块灌 1MB 数据才能确认。
+- **`s_bt_overflow` 目前无读者**，只能调试器看。它是判断链路丢包的唯一线索，建议后续在 `CMD_SYS_INFO` 或诊断页暴露。
+- **DMA1_Stream1 被独占且新开了中断**：任何新增使用 DMA1 Stream1 的代码都会与蓝牙接收抢流。
+- `bt_rx_drain()` 现在被两个中断（USART3 IDLE、DMA1_Stream1）调用，两者的 NVIC 优先级必须保持一致（都是 6），否则会出现重入。

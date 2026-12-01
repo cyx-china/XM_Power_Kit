@@ -53,7 +53,7 @@
 - 队列深度 3（`Core/Src/freertos.c:327`），中断侧投递超时 0（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:179`），队列满即丢帧。
 - 单次文件读写数据上限 432 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:48`），写超限直接 `ST_E_TOOBIG`（`UserCode/Task/APP/SerialCoreTask/FileService.c:273-275`）。
 - `FS_WRITE` 的 `offset == 0` 会截断重建整个文件（`UserCode/Task/APP/SerialCoreTask/FileService.c:287`）。
-- `SerialProto_Feed` 在中断上下文运行（`USB_DEVICE/App/usbd_cdc_if.c:265`、`UserCode/Task/APP/SerialCoreTask/SerialLink.c:190`），只能做 `memcpy` + `osMessageQueuePut(0)`。
-- USART3 中断优先级 6（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:62`），必须 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY = 5`（`Core/Inc/FreeRTOSConfig.h:154`）。
-- USB 发送锁 200ms、蓝牙 1000ms（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:29` / `UserCode/Task/APP/SerialCoreTask/SerialLink.c:60`）；USB 发送缓冲在 `SerialLink_Send` 返回前不能改（`USB_DEVICE/App/usbd_cdc_if.c:292`）。
-- 蓝牙波特率只能改 MCU 侧 `BRR`（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:151-157`），蓝牙模块需另行同步，否则失联。
+- `SerialProto_Feed` 在中断上下文运行（`USB_DEVICE/App/usbd_cdc_if.c:265`、`UserCode/Task/APP/SerialCoreTask/SerialLink.c:97-121`），只能做 `memcpy` + `osMessageQueuePut(0)`。
+- USART3 中断优先级 6（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:63`），必须 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY = 5`（`Core/Inc/FreeRTOSConfig.h:154`）。
+- USB 发送锁 200ms、蓝牙 1000ms（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:29` / `UserCode/Task/APP/SerialCoreTask/SerialLink.c:61`）；USB 发送缓冲在 `SerialLink_Send` 返回前不能改（`USB_DEVICE/App/usbd_cdc_if.c:292`）。
+- 蓝牙波特率只能改 MCU 侧 `BRR`（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:212-224`），蓝牙模块需另行同步，否则失联。
