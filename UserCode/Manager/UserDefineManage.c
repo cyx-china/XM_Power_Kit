@@ -202,73 +202,318 @@ static void Param_Unlock(void)
 
 static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void);   // 前置声明：LoadAllValues 内部会调用
 static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void);    // 前置声明：LoadAllValues 补齐旧文件时会调用
+HAL_StatusTypeDef Process_Default_Data(uint8_t *buf);            // 前置声明：旧格式迁移要用默认值打底
+
+/* ============================================================================
+ * P0-03：参数文件的双槽 + 头 + CRC
+ *
+ * 布局（16 字节头 + 248 字节负载，小端）：
+ *   0..3   magic "XPAR"
+ *   4..5   layout_version (u16)   负载布局版本，改参数表结构时递增
+ *   6..7   payload_len    (u16)   必须等于 PARAM_TOTAL_BYTES
+ *   8..11  seq            (u32)   A/B 两槽比较新旧用，写入方自增
+ *  12..15  payload_crc32  (u32)   覆盖 248 字节负载
+ *
+ * 两个槽各存一份完整副本（0:/uparam.a、0:/uparam.b）。写入永远落在"非当前
+ * 有效槽"上，写完回读校验通过才算成功；失败的槽保留旧内容，所以写到一半
+ * 掉电最多丢掉最新一次修改，不会出现整文件损坏。
+ * ========================================================================== */
+#define PARAM_MAGIC             0x58504152U     /* 'X','P','A','R' */
+#define PARAM_LAYOUT_VERSION    1U
+#define PARAM_HDR_BYTES         16U
+#define PARAM_SLOT_COUNT        2U
+
+static const char *const param_slot_path[PARAM_SLOT_COUNT] = {
+    "0:/uparam.a",
+    "0:/uparam.b",
+};
+
+/* 回读校验用的暂存区：所有访问都在 Param_Lock() 内，单线程使用安全 */
+static uint8_t s_param_scratch[PARAM_TOTAL_BYTES];
+
+static uint16_t p_rd16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t p_rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void p_wr16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void p_wr32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFU);
+    p[1] = (uint8_t)((v >> 8) & 0xFFU);
+    p[2] = (uint8_t)((v >> 16) & 0xFFU);
+    p[3] = (uint8_t)((v >> 24) & 0xFFU);
+}
+
+/* CRC-32（IEEE 802.3，多项式 0xEDB88320，初值/结果取反） */
+static uint32_t param_crc32(const void *data, uint32_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint32_t crc = 0xFFFFFFFFU;
+
+    while (len-- > 0U) {
+        crc ^= (uint32_t)(*p++);
+        for (uint8_t bit = 0; bit < 8U; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320U & (uint32_t)(-(int32_t)(crc & 1U)));
+        }
+    }
+    return ~crc;
+}
 
 /**
- * @brief  从配置文件加载所有参数到UserParam结构体
- * @note   加载失败时会自动重置为默认值并写入文件
- * @return HAL_OK = 加载成功，HAL_ERROR = 加载失败
+ * @brief  读取并校验一个槽位
+ * @param  slot: 0 = uparam.a，1 = uparam.b
+ * @param  payload: 输出缓冲区（≥PARAM_TOTAL_BYTES），调用者保证非空
+ * @param  seq_out: 可空，输出该槽的写入序号
+ * @return true = 头部合法、长度正确、CRC 通过
  */
-static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
+static bool param_read_slot(uint8_t slot, uint8_t *payload, uint32_t *seq_out)
 {
     FIL     fil;
-    FRESULT res;
-    UINT    br;
-    // 先赋值默认值，防止加载失败后参数为空
-    UserParam = UserParamDefault;
+    UINT    br = 0U;
+    uint8_t hdr[PARAM_HDR_BYTES];
+    bool    ok = false;
 
-    // 第二步：尝试打开配置文件
-    res = f_open(&fil, PARAM_PATH, FA_READ);
-    if (res != FR_OK) {
-        f_close(&fil);
-        return UserParam_ResetToDefault_NoLock(); // 打开失败则重置默认值并写入文件
+    if (f_open(&fil, param_slot_path[slot], FA_READ) != FR_OK) {
+        return false;
     }
 
-    // 分配缓冲区
-    uint8_t *buffer = (uint8_t *)pvPortMalloc(PARAM_TOTAL_BYTES);
-    if (buffer == NULL) {
-        f_close(&fil);
-        return HAL_ERROR;
-    }
-
-    // 读取文件内容到缓冲区。文件可能是旧版本（参数项比现在少），
-    // 此时只读文件里实际存在的项，其余项保留上面填的默认值，读完再把文件补齐到新长度。
-    FSIZE_t fsize = f_size(&fil);
-    UINT want = (fsize >= (FSIZE_t) PARAM_TOTAL_BYTES) ? (UINT) PARAM_TOTAL_BYTES : (UINT) fsize;
-
-    want -= want % 4U;
-    br = 0;
-    res = f_read(&fil, buffer, want, &br);
-    f_close(&fil); // 立即关闭文件，减少资源占用
-
-    // 校验读取结果
-    if (res != FR_OK || br != want || want == 0U) {
-        vPortFree(buffer); // 释放缓冲区
-        return HAL_ERROR;
-    }
-
-    // 查表更新UserParam结构体（只覆盖文件里存在的项）
-    for (uint32_t i = 0; i < (uint32_t) (br / 4U); i++) {
-        uint8_t *src = &buffer[i * 4];                  // 缓冲区中当前参数的起始地址
-        const ParamDesc_t *desc = &param_desc_table[i]; // 当前参数的描述信息
-
-        // 根据参数长度拷贝数据（2字节/4字节）
-        if (desc->data_len == 2) {
-            // 2字节类型（int16_t/uint16_t）：仅拷贝低2字节
-            memcpy(desc->current_ptr, src, 2);
-        } else if (desc->data_len == 4) {
-            // 4字节类型（float）：完整拷贝4字节
-            memcpy(desc->current_ptr, src, 4);
+    if (f_read(&fil, hdr, PARAM_HDR_BYTES, &br) == FR_OK
+        && br == PARAM_HDR_BYTES
+        && p_rd32(&hdr[0]) == PARAM_MAGIC
+        && p_rd16(&hdr[4]) == (uint16_t)PARAM_LAYOUT_VERSION
+        && p_rd16(&hdr[6]) == (uint16_t)PARAM_TOTAL_BYTES
+        && f_read(&fil, payload, PARAM_TOTAL_BYTES, &br) == FR_OK
+        && br == PARAM_TOTAL_BYTES
+        && param_crc32(payload, PARAM_TOTAL_BYTES) == p_rd32(&hdr[12])) {
+        ok = true;
+        if (seq_out != NULL) {
+            *seq_out = p_rd32(&hdr[8]);
         }
     }
 
-    // 释放缓冲区
-    vPortFree(buffer);
+    (void) f_close(&fil);
+    return ok;
+}
 
-    // 旧版本文件项数不足：把缺的默认值补写回去，避免下次仍按旧长度读取
-    if (br != (UINT) PARAM_TOTAL_BYTES) {
-        (void) UserParam_SaveAllValues_NoLock();
+/**
+ * @brief  把一个槽写满并回读校验（含 f_close 严格检查）
+ * @return true = 写入 + 关闭 + 回读逐字节一致
+ */
+static bool param_write_slot(uint8_t slot, const uint8_t *payload, uint32_t seq)
+{
+    FIL      fil;
+    UINT     bw = 0U;
+    uint8_t  hdr[PARAM_HDR_BYTES];
+    uint32_t read_back_seq = 0U;
+    bool     ok;
+
+    p_wr32(&hdr[0], PARAM_MAGIC);
+    p_wr16(&hdr[4], (uint16_t)PARAM_LAYOUT_VERSION);
+    p_wr16(&hdr[6], (uint16_t)PARAM_TOTAL_BYTES);
+    p_wr32(&hdr[8], seq);
+    p_wr32(&hdr[12], param_crc32(payload, PARAM_TOTAL_BYTES));
+
+    if (f_open(&fil, param_slot_path[slot], FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+        return false;
     }
-    return HAL_OK;
+
+    ok = (f_write(&fil, hdr, PARAM_HDR_BYTES, &bw) == FR_OK) && (bw == PARAM_HDR_BYTES);
+    if (ok) {
+        ok = (f_write(&fil, payload, PARAM_TOTAL_BYTES, &bw) == FR_OK) && (bw == PARAM_TOTAL_BYTES);
+    }
+
+    /* f_close 才把目录项真正落盘，它的失败必须算写入失败 */
+    if (f_close(&fil) != FR_OK) {
+        ok = false;
+    }
+    if (!ok) {
+        return false;
+    }
+
+    if (!param_read_slot(slot, s_param_scratch, &read_back_seq)) {
+        return false;
+    }
+    if (read_back_seq != seq) {
+        return false;
+    }
+    if (memcmp(s_param_scratch, payload, PARAM_TOTAL_BYTES) != 0) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief  选出一个有效槽并把负载读进 payload
+ * @return 槽号（0/1），-1 = 两个槽都不可用
+ */
+static int32_t param_load_slot(uint8_t *payload, uint32_t *seq_out)
+{
+    uint32_t seq[PARAM_SLOT_COUNT] = {0U, 0U};
+    bool     ok[PARAM_SLOT_COUNT];
+    int32_t  best = -1;
+
+    for (uint8_t i = 0U; i < PARAM_SLOT_COUNT; i++) {
+        ok[i] = param_read_slot(i, s_param_scratch, &seq[i]);
+    }
+    if (ok[0] && ok[1]) {
+        best = ((int32_t)(seq[0] - seq[1]) > 0) ? 0 : 1;   /* 序号大的更新，有符号差处理回绕 */
+    } else if (ok[0]) {
+        best = 0;
+    } else if (ok[1]) {
+        best = 1;
+    }
+
+    if (best < 0) {
+        return -1;
+    }
+    if (!param_read_slot((uint8_t)best, payload, seq_out)) {
+        return -1;
+    }
+    return best;
+}
+
+/**
+ * @brief  读取旧格式文件 0:/uparam.bin（升级前的唯一副本）
+ * @note   先填默认值再覆盖，保持"旧文件里有几项就用几项"的语义
+ */
+static bool param_read_legacy(uint8_t *payload)
+{
+    FIL     fil;
+    UINT    br = 0U;
+    FSIZE_t fsize;
+    bool    ok = false;
+
+    if (f_open(&fil, PARAM_PATH, FA_READ) != FR_OK) {
+        return false;
+    }
+
+    (void) Process_Default_Data(payload);
+    fsize = f_size(&fil);
+    if (fsize >= 4) {
+        /* 旧固件的参数表可能比现在长（多出来的项直接截断）或更短（缺的项用默认值） */
+        UINT want = (fsize > (FSIZE_t)PARAM_TOTAL_BYTES) ? (UINT)PARAM_TOTAL_BYTES : (UINT)fsize;
+        want -= want % 4U;
+        if (want == 0U) {
+            want = 4U;
+        }
+        if (f_read(&fil, payload, want, &br) == FR_OK && br == want) {
+            ok = true;
+        }
+    }
+
+    (void) f_close(&fil);
+    return ok;
+}
+
+/* 读当前生效的参数负载：优先双槽，其次旧格式文件 */
+static bool param_read_payload(uint8_t *payload)
+{
+    if (param_load_slot(payload, NULL) >= 0) {
+        return true;
+    }
+    return param_read_legacy(payload);
+}
+
+/**
+ * @brief  把一份完整负载写进非当前槽
+ * @note   目标槽 = 当前有效槽的对侧；两个都坏时从 0 号槽开始
+ */
+static bool param_store(const uint8_t *payload)
+{
+    uint32_t seq[PARAM_SLOT_COUNT] = {0U, 0U};
+    bool     ok[PARAM_SLOT_COUNT];
+    uint8_t  target;
+    uint32_t next_seq;
+
+    for (uint8_t i = 0U; i < PARAM_SLOT_COUNT; i++) {
+        ok[i] = param_read_slot(i, s_param_scratch, &seq[i]);
+    }
+
+    if (ok[0] && ok[1]) {
+        uint8_t active = ((int32_t)(seq[0] - seq[1]) > 0) ? 0U : 1U;
+        target = (uint8_t)(1U - active);
+        next_seq = seq[active] + 1U;
+    } else if (ok[0]) {
+        target = 1U;
+        next_seq = seq[0] + 1U;
+    } else if (ok[1]) {
+        target = 0U;
+        next_seq = seq[1] + 1U;
+    } else {
+        target = 0U;
+        next_seq = 1U;
+    }
+
+    return param_write_slot(target, payload, next_seq);
+}
+
+/* 按参数描述表把 UserParam 打包成 248 字节负载 */
+static void param_pack_current(uint8_t *buf)
+{
+    memset(buf, 0, PARAM_TOTAL_BYTES);
+    for (uint32_t i = 0; i < Param_Number; i++) {
+        const ParamDesc_t *desc = &param_desc_table[i];
+        memcpy(&buf[i * 4], desc->current_ptr, desc->data_len);
+    }
+}
+
+/* 把 248 字节负载应用回 UserParam */
+static void param_apply_payload(const uint8_t *buf)
+{
+    for (uint32_t i = 0; i < Param_Number; i++) {
+        const ParamDesc_t *desc = &param_desc_table[i];
+        memcpy(desc->current_ptr, &buf[i * 4], desc->data_len);
+    }
+}
+
+/**
+ * @brief  从配置文件加载所有参数到UserParam结构体
+ * @note   双槽都坏 → 尝试旧格式文件并迁移 → 都没有就写默认值
+ * @return HAL_OK = 加载成功（含迁移/重置），HAL_ERROR = 内存不足
+ */
+static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
+{
+    uint8_t *buffer = (uint8_t *) pvPortMalloc(PARAM_TOTAL_BYTES);
+    int32_t  slot;
+
+    /* 先赋值默认值，防止加载失败后参数为空 */
+    UserParam = UserParamDefault;
+
+    if (buffer == NULL) {
+        return HAL_ERROR;
+    }
+
+    slot = param_load_slot(buffer, NULL);
+    if (slot >= 0) {
+        param_apply_payload(buffer);
+        vPortFree(buffer);
+        return HAL_OK;
+    }
+
+    if (param_read_legacy(buffer)) {
+        param_apply_payload(buffer);
+        if (param_store(buffer)) {
+            /* 迁移成功就把旧文件删掉：留着它会在两个槽都损坏时悄悄复活旧数据，
+               让损坏变得不可见 */
+            (void) f_unlink(PARAM_PATH);
+        }
+        vPortFree(buffer);
+        return HAL_OK;
+    }
+
+    vPortFree(buffer);
+    return UserParam_ResetToDefault_NoLock();
 }
 
 /**
@@ -279,265 +524,131 @@ static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
  */
 static HAL_StatusTypeDef UserParam_UpdateSingle_NoLock(UserParamType_e id, const void *value)
 {
-    FIL     fil;
-    FRESULT res;
-    UINT    bw;
-    //校验参数ID合法性
+    const ParamDesc_t *desc;
+    uint8_t *buf;
+    HAL_StatusTypeDef status = HAL_ERROR;
+
     if (id >= Param_Number) {
         return HAL_ERROR;
     }
 
-    // 打开配置文件
-    res = f_open(&fil, PARAM_PATH, FA_OPEN_EXISTING | FA_WRITE);
-    if (res != FR_OK) {
+    buf = (uint8_t *) pvPortMalloc(PARAM_TOTAL_BYTES);
+    if (buf == NULL) {
         return HAL_ERROR;
     }
 
-    // 计算参数在文件中的偏移位置（每个参数占4字节）
-    FSIZE_t offset = (FSIZE_t)id * 4UL;
-    res = f_lseek(&fil, offset); // 移动文件指针到目标位置
-    if (res != FR_OK) {
-        f_close(&fil);
-        return HAL_ERROR;
+    if (param_read_payload(buf)) {
+        memset(&buf[id * 4], 0, 4);
+        desc = &param_desc_table[id];
+        memcpy(&buf[id * 4], value, desc->data_len);
+        if (param_store(buf)) {
+            status = HAL_OK;
+        }
     }
 
-    // 准备4字节写入缓冲区（默认清零）
-    uint8_t buf[4] = {0};
-    const ParamDesc_t *desc = &param_desc_table[id];
-
-    // 根据参数长度拷贝值到缓冲区
-    if (desc->data_len == 2) {
-        memcpy(buf, value, 2); // 2字节类型：仅拷贝低2字节
-    } else if (desc->data_len == 4) {
-        memcpy(buf, value, 4); // 4字节类型：完整拷贝
-    }
-
-    // 写入文件并校验结果
-    bw = 0;
-    res = f_write(&fil, buf, 4, &bw);
-    f_close(&fil); // 关闭文件
-
-    // 返回操作结果
-    if (res != FR_OK || bw != 4) {
-        return HAL_ERROR;
-    }
-    return HAL_OK;
+    vPortFree(buf);
+    return status;
 }
 
 /**
- * @brief  重置配置文件为默认值（覆盖原有内容）
+ * @brief  重置配置文件为默认值（写入非当前槽）
  * @note   内存中的UserParam保持原样，仅修改文件中的默认值
  * @return HAL_OK = 重置成功，HAL_ERROR = 写入失败
  */
 static HAL_StatusTypeDef UserParam_ResetToDefault_NoLock(void)
 {
-    FIL     fil;
-    FRESULT res;
-    UINT    bw;
-    // 打开/创建配置文件（覆盖模式）
-    res = f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE);
-    if (res != FR_OK) {
-        return HAL_ERROR;
-    }
+    uint8_t *pBuf = (uint8_t *) pvPortMalloc(PARAM_TOTAL_BYTES);
+    HAL_StatusTypeDef status;
 
-    // 分配缓冲区（FreeRTOS内存管理）
-    uint8_t *pBuf = (uint8_t *)pvPortMalloc(PARAM_TOTAL_BYTES);
     if (pBuf == NULL) {
-        f_close(&fil);
         return HAL_ERROR;
     }
-    memset(pBuf, 0, PARAM_TOTAL_BYTES); // 缓冲区初始化为0
 
-    // 查表填充默认值到缓冲区
-    for (uint32_t i = 0; i < Param_Number; i++) {
-        uint8_t *pParam = &pBuf[i * 4];                // 缓冲区中当前参数的起始地址
-        const ParamDesc_t *desc = &param_desc_table[i];// 当前参数的描述信息
-
-        // 根据参数长度拷贝默认值
-        if (desc->data_len == 2) {
-            memcpy(pParam, desc->default_ptr, 2); // 2字节类型：仅拷贝低2字节
-        } else if (desc->data_len == 4) {
-            memcpy(pParam, desc->default_ptr, 4); // 4字节类型：完整拷贝
-        }
+    status = Process_Default_Data(pBuf);
+    if (status == HAL_OK && !param_store(pBuf)) {
+        status = HAL_ERROR;
     }
 
-    // 一次性写入缓冲区到文件
-    bw = 0;
-    res = f_write(&fil, pBuf, PARAM_TOTAL_BYTES, &bw);
-
-    // 释放资源并校验结果
-    vPortFree(pBuf); // 释放缓冲区
-    f_close(&fil);   // 关闭文件
-
-    // 返回结果：写入字节数等于总长度且无错误则成功
-    return ((res == FR_OK) && (bw == PARAM_TOTAL_BYTES)) ? HAL_OK : HAL_ERROR;
+    vPortFree(pBuf);
+    return status;
 }
 
 /**
- * @brief  将内存中UserParam所有参数写入配置文件（覆盖原有内容）
- * @note   与ResetToDefault逻辑一致，但填充的是当前参数值
+ * @brief  将内存中UserParam所有参数写入配置文件（写入非当前槽）
  * @return HAL_OK = 写入成功，HAL_ERROR = 操作失败
  */
 static HAL_StatusTypeDef UserParam_SaveAllValues_NoLock(void)
 {
-    FIL     fil;
-    FRESULT res;
-    UINT    bw;
-    // 打开/创建配置文件（覆盖模式）
-    res = f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE);
-    if (res != FR_OK) {
-        return HAL_ERROR;
-    }
+    uint8_t *pBuf = (uint8_t *) pvPortMalloc(PARAM_TOTAL_BYTES);
+    HAL_StatusTypeDef status;
 
-    // 分配缓冲区
-    uint8_t *pBuf = (uint8_t *)pvPortMalloc(PARAM_TOTAL_BYTES);
     if (pBuf == NULL) {
-        f_close(&fil);
         return HAL_ERROR;
     }
-    memset(pBuf, 0, PARAM_TOTAL_BYTES); // 缓冲区初始化为0
 
-    // 查表填充当前参数值到缓冲区（替代原switch-case）
-    for (uint32_t i = 0; i < Param_Number; i++) {
-        uint8_t *pParam = &pBuf[i * 4];                // 缓冲区中当前参数的起始地址
-        const ParamDesc_t *desc = &param_desc_table[i];// 当前参数的描述信息
+    param_pack_current(pBuf);
+    status = param_store(pBuf) ? HAL_OK : HAL_ERROR;
 
-        // 根据参数长度拷贝当前值
-        if (desc->data_len == 2) {
-            memcpy(pParam, desc->current_ptr, 2); // 2字节类型：仅拷贝低2字节
-        } else if (desc->data_len == 4) {
-            memcpy(pParam, desc->current_ptr, 4); // 4字节类型：完整拷贝
-        }
-    }
-
-    // 一次性写入缓冲区到文件
-    bw = 0;
-    res = f_write(&fil, pBuf, PARAM_TOTAL_BYTES, &bw);
-
-    // 释放资源并校验结果
-    vPortFree(pBuf); // 释放缓冲区
-    f_close(&fil);   // 关闭文件
-
-    // 写入字节数等于总长度且无错误则成功
-    return ((res == FR_OK) && (bw == PARAM_TOTAL_BYTES)) ? HAL_OK : HAL_ERROR;
+    vPortFree(pBuf);
+    return status;
 }
-
 
 /**
  * @brief  将所有参数的默认值按顺序填充到缓冲区（每个参数占4字节）
- * @param  buf: 指向目标缓冲区的指针（缓冲区长度需至少为PARAM_TOTAL_BYTES）
- * @return HAL_StatusTypeDef: HAL_OK=填充成功，HAL_ERROR=参数无效/填充失败
- * @note   缓冲区需由调用者提前分配，长度需≥PARAM_TOTAL_BYTES
+ * @param  buf: 指向目标缓冲区的指针（长度需≥PARAM_TOTAL_BYTES）
+ * @return HAL_OK = 填充成功，HAL_ERROR = 参数无效
  */
 HAL_StatusTypeDef Process_Default_Data(uint8_t *buf)
 {
-    // 校验缓冲区指针有效性
     if (buf == NULL) {
         return HAL_ERROR;
     }
 
-    // 初始化缓冲区（清零，确保4字节对齐的空余位为0）
     memset(buf, 0, PARAM_TOTAL_BYTES);
-
-    // 遍历参数描述表，按顺序填充默认值到缓冲区
     for (uint32_t i = 0; i < Param_Number; i++) {
-        uint8_t *pParam = &buf[i * 4];                // 当前参数在缓冲区的起始位置（每个参数占4字节）
-        const ParamDesc_t *desc = &param_desc_table[i];// 当前参数的描述信息
-
-        // 根据参数实际长度拷贝默认值（2字节/4字节）
-        if (desc->data_len == 2) {
-            // 2字节类型（int16_t/uint16_t）：仅拷贝低2字节，高2字节保持0
-            memcpy(pParam, desc->default_ptr, 2);
-        } else if (desc->data_len == 4) {
-            // 4字节类型（float）：完整拷贝4字节
-            memcpy(pParam, desc->default_ptr, 4);
-        }
+        const ParamDesc_t *desc = &param_desc_table[i];
+        memcpy(&buf[i * 4], desc->default_ptr, desc->data_len);
     }
-
     return HAL_OK;
 }
 
 /**
- * @brief  从Flash配置文件中完整读取所有参数到缓冲区
- * @param  buf: 指向目标缓冲区的指针（缓冲区长度需至少为PARAM_TOTAL_BYTES）
- * @return HAL_StatusTypeDef: HAL_OK=读取成功，HAL_ERROR=参数无效/文件操作失败
- * @note   1. 缓冲区需由调用者提前分配，长度需≥PARAM_TOTAL_BYTES
- *         2. 读取失败时缓冲区内容不保证有效性
+ * @brief  从参数文件读出一份完整负载到缓冲区
+ * @return HAL_OK = 读取成功（双槽或旧文件）
  */
 static HAL_StatusTypeDef Process_Current_Data_NoLock(uint8_t* buf)
 {
-    FIL     fil;
-    FRESULT res;
-    UINT    br;
-    // 1. 校验缓冲区指针有效性
     if (buf == NULL) {
         return HAL_ERROR;
     }
-
-    // 2. 打开配置文件（只读模式）
-    res = f_open(&fil, PARAM_PATH, FA_READ);
-    if (res != FR_OK) {
-        return HAL_ERROR; // 文件打开失败
-    }
-
-    // 3. 清空缓冲区（避免残留数据干扰）
-    memset(buf, 0, PARAM_TOTAL_BYTES);
-
-    // 4. 从文件起始位置读取完整配置数据到缓冲区
-    res = f_read(&fil, buf, PARAM_TOTAL_BYTES, &br);
-
-    // 5. 立即关闭文件（释放资源）
-    f_close(&fil);
-
-    // 6. 校验读取结果：必须无错误且读取字节数等于总长度
-    if (res != FR_OK || br != PARAM_TOTAL_BYTES) {
-        return HAL_ERROR;
-    }
-
-    return HAL_OK;
+    return param_read_payload(buf) ? HAL_OK : HAL_ERROR;
 }
 
-
 /**
- * @brief  以覆盖模式将指定长度的数据写入配置文件（uparam.bin）
- * @param  buf: 待写入数据的缓冲区指针（非空）
- * @param  len: 待写入数据的长度（需≤PARAM_TOTAL_BYTES且＞0）
- * @return HAL_StatusTypeDef: HAL_OK=写入成功，HAL_ERROR=参数无效/文件操作失败
- * @note   1. 函数会覆盖配置文件原有全部内容，需确保buf数据完整性
- *         2. 写入长度建议等于PARAM_TOTAL_BYTES（参数总字节数），避免文件数据不完整
- *         3. 依赖FATFS驱动和外部Flash初始化完成
+ * @brief  以覆盖方式把一段参数负载写进参数文件
+ * @param  len: 有效字节数（≤PARAM_TOTAL_BYTES），不足部分补 0
+ * @note   写入永远落在非当前槽，失败时旧数据仍然可用
  */
 static HAL_StatusTypeDef Write_Current_Data_NoLock(uint8_t *buf, uint32_t len)
 {
-    FIL     fil;
-    FRESULT res;
-    UINT    bw;
-    // 输入参数有效性校验
-    // - 缓冲区指针非空
-    // - 写入长度大于0且不超过参数总字节数（避免文件数据溢出/不完整）
-    if (buf == NULL || len == 0 || len > PARAM_TOTAL_BYTES) {
+    uint8_t *pBuf;
+    HAL_StatusTypeDef status;
+
+    if (buf == NULL || len == 0U || len > PARAM_TOTAL_BYTES) {
         return HAL_ERROR;
     }
 
-    // 以「覆盖创建+可写」模式打开配置文件
-    // - FA_CREATE_ALWAYS：文件存在则清空原有内容，不存在则创建
-    res = f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE);
-    if (res != FR_OK) {
-        return HAL_ERROR; // 文件打开失败
-    }
-
-    // 将缓冲区数据写入文件
-    res = f_write(&fil, buf, len, &bw);
-
-    // 立即关闭文件（无论写入成功/失败，释放文件资源）
-    f_close(&fil);
-
-    // 校验写入结果：无文件错误且实际写入字节数等于指定长度
-    if (res != FR_OK || bw != len) {
+    pBuf = (uint8_t *) pvPortMalloc(PARAM_TOTAL_BYTES);
+    if (pBuf == NULL) {
         return HAL_ERROR;
     }
 
-    return HAL_OK;
+    memset(pBuf, 0, PARAM_TOTAL_BYTES);
+    memcpy(pBuf, buf, len);
+    status = param_store(pBuf) ? HAL_OK : HAL_ERROR;
+
+    vPortFree(pBuf);
+    return status;
 }
 
 // -------------------------- 对外接口（带互斥锁） --------------------------

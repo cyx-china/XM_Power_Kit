@@ -17,7 +17,7 @@
 1. **DAC 与输出电压负相关**（系数 −102.09、常数 4072.2）。CC 模式下 DAC 有下限 `voltage_to_dac(Target_Voltage)`，删掉它卸负载时电压会飙到 30V+。
 2. **保护阈值三层，必须逐级放宽**：PID 软回退 `max(0.2V, 5%)` < DpsSafety 硬切断 OVP `max(0.4V, 8%)`；硬保护用 α=0.2 的快值而非 α=0.02 的显示值。
 3. **`Flash_Mutex` 是非递归互斥锁**，`diskio.c` 每次扇区读写都会自己加锁，外层再拿立刻自锁。
-4. **参数布局有 4 份副本**（枚举 / 结构体 / `param_desc_table[]` 位置初始化 / `boot_param_default[248]`），文件无魔数无版本无 CRC，**只能追加到尾部**，改完重跑 `python Bootloader/tools/gen_param_default.py`。
+4. **参数布局有 4 份副本**（枚举 / 结构体 / `param_desc_table[]` 位置初始化 / `boot_param_default[248]`），**只能追加到尾部**，改完重跑 `python Bootloader/tools/gen_param_default.py`。参数文件自 P0-03 起是 `0:/uparam.a` / `0:/uparam.b` 双槽 + 16 字节头（magic `XPAR` / `layout_version` / `payload_len` / `seq` / `payload_crc32`）；**参数表结构变了必须递增 `PARAM_LAYOUT_VERSION`**，否则旧负载会被当成有效数据读进来。
 5. **Flash 分区常量在三处写死**：bootloader `0x08000000`/48KB、OTA 状态 `0x0800C000`/16KB、应用 `0x08010000`/448KB。应用绝不写 `0x0800C000`。
 6. **`SCB->VTOR = 0x08010000U` 必须在 `HAL_Init()` 之前**；`Ota_BootConfirm()` 必须在 `f_mount` 成功之后、任何其它 Flash 写之前。
 7. **`APP_CAL` 必须留在 `AppListType` 最后**（`PageSelectTask` 用 `> APP_CAL` 做越界校验），新增 APP 只能插在它前面。

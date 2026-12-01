@@ -6,11 +6,11 @@
 
 ## 一、用户参数与 bootloader（最高优先级）
 
-1. **参数结构体布局必须与 bootloader 默认值镜像逐项一致**：`UserParamType_t`（`UserCode/Manager/UserDefineManage.h:98`）的字段顺序、`UserParamType_e` 枚举（`UserDefineManage.h:8`）顺序、`param_desc_table[]`（`UserCode/Manager/UserDefineManage.c:105`，**位置初始化、无指定下标**）与 `boot_param_default[248]`（`Bootloader/Inc/boot_param_default.h:19`，`BOOT_PARAM_COUNT 62` / `BOOT_PARAM_BYTES 248`）是同一份数据的四个副本。任一处插项、删项、调序都会让 `0:/uparam.bin` 整体错位，且**没有任何运行期校验**（文件无魔数、无版本号、无 CRC）。
+1. **参数结构体布局必须与 bootloader 默认值镜像逐项一致**：`UserParamType_t`（`UserCode/Manager/UserDefineManage.h:98`）的字段顺序、`UserParamType_e` 枚举（`UserDefineManage.h:8`）顺序、`param_desc_table[]`（`UserCode/Manager/UserDefineManage.c:105`，**位置初始化、无指定下标**）与 `boot_param_default[248]`（`Bootloader/Inc/boot_param_default.h:19`，`BOOT_PARAM_COUNT 62` / `BOOT_PARAM_BYTES 248`）是同一份数据的四个副本。任一处插项、删项、调序都会让参数负载整体错位。P0-03 起文件层有 `magic/version/len/CRC32` 保护（`UserDefineManage.c:280` `param_read_slot` 全部校验通过才认），但**负载内部的字段顺序依然没有任何运行期校验**：结构一变必须同时递增 `PARAM_LAYOUT_VERSION`（`UserDefineManage.c:222`），并重跑 `Bootloader/tools/gen_param_default.py`。
 2. **默认值以 `UserDefineManage.c:16`（`UserParamDefault`）为唯一数据源**，改完必须重跑 `python Bootloader/tools/gen_param_default.py`（脚本头注释 `Bootloader/tools/gen_param_default.py:1`–`28`，输出 `Bootloader/Inc/boot_param_default.h`）。忘记重跑 = 新机/格式化后用旧默认值。
 3. **bootloader 硬编码了 4 个参数下标**：`BOOT_PARAM_SCREEN_BRIGHT = 49`、`BOOT_PARAM_SCREEN_FLIP = 51`、`BOOT_PARAM_SCREEN_ROTATE = 57`、`BOOT_PARAM_SCREEN_MIRROR = 59`（`Bootloader/Inc/boot.h:160`–`163`）。这 4 个参数**在枚举里的位置不能动**，已在 `boot.h` 里按固定下标取值（`Boot_Storage_Param16`，`Bootloader/boot_storage.c:84`）。
 4. **bootloader 绝不覆盖已存在的参数文件**：`Bootloader/boot_storage.c:69`–`76` 只在 `f_stat` 失败（文件缺失）时写入默认值；任何"顺手补写"都会清掉用户校准。
-5. **文件格式固定**：62 × 4 = 248 字节、无头、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:312`、`353`、`441`）。上位机协议 `CMD_PARAM_SET` 要求长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:125`）。
+5. **负载格式固定**：62 × 4 = 248 字节、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:462` `param_pack_current`、`:472` `param_apply_payload`）。磁盘上每份负载外面还有 16 字节头（布局见 `docs/UserCode/Manager/UserDefineManage.md` 4.0 节）：`0:/uparam.a` / `0:/uparam.b` 双槽，写非当前槽 + 回读校验，掉电最多丢最后一次修改。上位机协议 `CMD_PARAM_SET` 仍然只发 248 字节裸负载，长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:132`）。
 6. **新增参数只能追加到末尾**：加载时只覆盖 `br/4` 项，其余保留默认值（`UserDefineManage.c:243`–`280`）。中间插入 = 旧文件被误读。
 7. **"恢复校准参数"的边界写死为 `DMM_Res_R2K`**（`UserDefineManage.c:178` `PARAM_LAST_CALIBRATION`）；新校准参数必须放在它之前。
 8. **参数模块禁用 `Flash_MutexHandle`**：`UserDefineManage.c:187`–`189` 明确说明 `diskio.c` 内部会获取非递归的 `Flash_Mutex`，外层再拿必然自锁；本模块走全局的 `FsGuard`（`UserDefineManage.c:193-201`，递归互斥量，见 docs/UserCode/Utils/fs_guard.md）。
