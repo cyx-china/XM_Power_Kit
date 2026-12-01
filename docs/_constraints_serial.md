@@ -56,4 +56,6 @@
 - `SerialProto_Feed` 在中断上下文运行（`USB_DEVICE/App/usbd_cdc_if.c:265`、`UserCode/Task/APP/SerialCoreTask/SerialLink.c:97-121`），只能做 `memcpy` + `osMessageQueuePut(0)`。
 - USART3 中断优先级 6（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:63`），必须 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY = 5`（`Core/Inc/FreeRTOSConfig.h:154`）。
 - USB 发送锁 200ms、蓝牙 1000ms（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:29` / `UserCode/Task/APP/SerialCoreTask/SerialLink.c:61`）；USB 发送缓冲在 `SerialLink_Send` 返回前不能改（`USB_DEVICE/App/usbd_cdc_if.c:292`）。
+- `OTA_ROLLBACK` 必须先用 `verify_pkg_crc` 校验 `PREV.BIN`（48 字节包头 CRC + 全镜像流式 CRC）再写 `REQ.BIN`，坏快照回 `ST_E_CRC` 且不重启（`UserCode/Task/APP/SerialCoreTask/OtaService.c:461`、:499）。
+- 状态记录是 256 槽追加日志，`read_record` 必须扫描取 `serial` 最大者，不能只读 `0x0800C000` 第一条（`UserCode/Task/APP/SerialCoreTask/OtaService.c:96`）。
 - 蓝牙波特率只能改 MCU 侧 `BRR`（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:212-224`），蓝牙模块需另行同步，否则失联。

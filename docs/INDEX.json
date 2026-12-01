@@ -12,10 +12,10 @@
   "component_docs": 70,
   "overview_docs": 6,
   "documented_functions": "见 groups[].functions（组件文档函数表条目数）；functions 为按名反查定义位置的完整索引",
-  "constraints_total": 432,
+  "constraints_total": 437,
   "constraints_by_file": {
    "_constraints_bootloader": {
-    "bullets": 46,
+    "bullets": 49,
     "table_rows": 0
    },
    "_constraints_calibrate": {
@@ -43,7 +43,7 @@
     "table_rows": 0
    },
    "_constraints_serial": {
-    "bullets": 30,
+    "bullets": 32,
     "table_rows": 0
    },
    "_constraints_system": {
@@ -52,7 +52,7 @@
    }
   },
   "constraints_usage": "constraints_by_file[x].bullets + table_rows = 带 文件:行号 引用的条目数；两种格式只是排版差异。",
-  "functions_lookup_entries": 796
+  "functions_lookup_entries": 800
  },
  "groups": {
   "Bootloader": [
@@ -81,7 +81,7 @@
      {
       "name": "Boot_App_Jump",
       "static": false,
-      "loc": "boot_app.c:47"
+      "loc": "boot_app.c:82"
      }
     ],
     "kind": "component"
@@ -513,7 +513,7 @@
      {
       "name": "Boot_Ota_Boot",
       "static": false,
-      "loc": "boot_ota.c:148"
+      "loc": "boot_ota.c:151"
      },
      {
       "name": "read_req",
@@ -639,7 +639,7 @@
    {
     "doc": "docs/Bootloader/boot_state.md",
     "title": "boot_state（boot_state.c）",
-    "lines": 53,
+    "lines": 66,
     "functions": [
      {
       "name": "Boot_IntFlash_EraseSector",
@@ -657,14 +657,34 @@
       "loc": "boot_state.c:47"
      },
      {
+      "name": "slot_ptr",
+      "static": true,
+      "loc": "boot_state.c:56"
+     },
+     {
+      "name": "slot_blank",
+      "static": true,
+      "loc": "boot_state.c:61"
+     },
+     {
+      "name": "state_scan",
+      "static": true,
+      "loc": "boot_state.c:83"
+     },
+     {
+      "name": "Boot_State_Peek",
+      "static": false,
+      "loc": "boot_state.c:125"
+     },
+     {
       "name": "Boot_State_Load",
       "static": false,
-      "loc": "boot_state.c:55"
+      "loc": "boot_state.c:134"
      },
      {
       "name": "Boot_State_Save",
       "static": false,
-      "loc": "boot_state.c:73"
+      "loc": "boot_state.c:148"
      }
     ],
     "kind": "component"
@@ -3910,97 +3930,107 @@
    {
     "doc": "docs/UserCode/Task/OtaService.md",
     "title": "OtaService（OtaService.c/OtaService.h）",
-    "lines": 109,
+    "lines": 112,
     "functions": [
      {
       "name": "crc_init",
       "static": true,
-      "loc": "OtaService.c:56"
+      "loc": "OtaService.c:63"
      },
      {
       "name": "crc_update",
       "static": true,
-      "loc": "OtaService.c:70"
+      "loc": "OtaService.c:77"
      },
      {
       "name": "app_image_size",
       "static": true,
-      "loc": "OtaService.c:84"
+      "loc": "OtaService.c:91"
      },
      {
       "name": "read_record",
       "static": true,
-      "loc": "OtaService.c:88"
+      "loc": "OtaService.c:96"
+     },
+     {
+      "name": "close_strict",
+      "static": true,
+      "loc": "OtaService.c:135"
      },
      {
       "name": "next_token",
       "static": true,
-      "loc": "OtaService.c:108"
+      "loc": "OtaService.c:139"
      },
      {
       "name": "head_from_file",
       "static": true,
-      "loc": "OtaService.c:120"
+      "loc": "OtaService.c:154"
      },
      {
       "name": "write_bootok",
       "static": true,
-      "loc": "OtaService.c:137"
+      "loc": "OtaService.c:171"
      },
      {
       "name": "write_req",
       "static": true,
-      "loc": "OtaService.c:164"
+      "loc": "OtaService.c:198"
      },
      {
       "name": "snapshot_current",
       "static": true,
-      "loc": "OtaService.c:189"
+      "loc": "OtaService.c:223"
      },
      {
       "name": "Ota_BootConfirm",
       "static": false,
-      "loc": "OtaService.c:229"
+      "loc": "OtaService.c:263"
      },
      {
       "name": "ota_info",
       "static": true,
-      "loc": "OtaService.c:255"
+      "loc": "OtaService.c:289"
      },
      {
       "name": "ota_begin",
       "static": true,
-      "loc": "OtaService.c:292"
+      "loc": "OtaService.c:326"
      },
      {
       "name": "ota_data",
       "static": true,
-      "loc": "OtaService.c:343"
+      "loc": "OtaService.c:377"
      },
      {
       "name": "ota_commit",
       "static": true,
-      "loc": "OtaService.c:380"
+      "loc": "OtaService.c:414"
      },
      {
       "name": "ota_abort",
       "static": true,
-      "loc": "OtaService.c:415"
+      "loc": "OtaService.c:449"
+     },
+     {
+      "name": "verify_pkg_crc",
+      "static": true,
+      "loc": "OtaService.c:461"
      },
      {
       "name": "ota_rollback",
       "static": true,
-      "loc": "OtaService.c:425"
+      "loc": "OtaService.c:499"
      },
      {
       "name": "Ota_Handle",
       "static": false,
-      "loc": "OtaService.c:439"
+      "loc": "OtaService.c:516"
      },
      {
       "name": "Ota_RebootPending",
       "static": false,
-      "loc": "OtaService.c:466"
+      "loc": "OtaService.c:543"
      }
     ],
     "kind": "component"
@@ -4482,7 +4512,7 @@
   "AwgCal_Origin_Main_handler": "AWG_Calibrate.c:87",
   "AwgCal_Output_Edit_handler": "AWG_Calibrate.c:193",
   "AwgCal_Output_Main_handler": "AWG_Calibrate.c:157",
-  "Boot_App_Jump": "boot_app.c:47",
+  "Boot_App_Jump": "boot_app.c:82",
   "Boot_App_Valid": "boot_app.c:22",
   "Boot_Clock_Init": "boot_main.c:98",
   "Boot_Crc32": "boot_crc.c:44",
@@ -4520,7 +4550,7 @@
   "Boot_Lcd_SetOrientation": "boot_lcd.c:266",
   "Boot_Lcd_SetWindow": "boot_lcd.c:37",
   "Boot_Led": "boot_main.c:31",
-  "Boot_Ota_Boot": "boot_ota.c:148",
+  "Boot_Ota_Boot": "boot_ota.c:151",
   "Boot_Panic": "boot_it.c:27",
   "Boot_Pkg_Flash": "boot_img.c:236",
   "Boot_Pkg_Load": "boot_img.c:103",
@@ -4530,8 +4560,8 @@
   "Boot_SelfTest_Begin": "boot_selftest.c:75",
   "Boot_SelfTest_Paint": "boot_selftest.c:83",
   "Boot_SelfTest_Run": "boot_selftest.c:98",
-  "Boot_State_Load": "boot_state.c:55",
-  "Boot_State_Save": "boot_state.c:73",
+  "Boot_State_Load": "boot_state.c:134",
+  "Boot_State_Save": "boot_state.c:148",
   "Boot_Storage_Param16": "boot_storage.c:84",
   "Boot_Storage_Provision": "boot_storage.c:43",
   "Boot_Ui_ClearLine": "boot_ui.c:183",
@@ -4818,9 +4848,9 @@
   "OSC_Couple_Ctrl": "SwitchManager.c:60",
   "OSC_Magnify_Ctrl": "SwitchManager.c:76",
   "OTG_FS_IRQHandler": "boot_usb.c:131",
-  "Ota_BootConfirm": "OtaService.c:229",
-  "Ota_Handle": "OtaService.c:439",
-  "Ota_RebootPending": "OtaService.c:466",
+  "Ota_BootConfirm": "OtaService.c:263",
+  "Ota_Handle": "OtaService.c:516",
+  "Ota_RebootPending": "OtaService.c:543",
   "PID_Calculate": "PID.c:138",
   "PID_Init": "PID.c:120",
   "PID_InvalidateDacCache": "PID.c:116",
@@ -4961,7 +4991,7 @@
   "about_on_key": "gui_about.c:38",
   "alpha_blend_565": "graphics.c:250",
   "amp_digit_handler": "APP/AwgTask.c:766",
-  "app_image_size": "OtaService.c:84",
+  "app_image_size": "OtaService.c:91",
   "append_padded_uint": "format.c:13",
   "apply_quick_set_by_index": "DpsCoreTask.c:895",
   "awg_cal_handler": "AWG_Calibrate.c:49",
@@ -4993,8 +5023,8 @@
   "column_index": "DpsGraph.c:269",
   "cond_track": "DpsSafety.c:66",
   "counters_clear": "DpsSafety.c:47",
-  "crc_init": "OtaService.c:56",
-  "crc_update": "OtaService.c:70",
+  "crc_init": "OtaService.c:63",
+  "crc_update": "OtaService.c:77",
   "curr_digit_handler": "DpsCoreTask.c:884",
   "dac_swap_on": "wave_generator.c:165",
   "default": "LcdFlushTask.c:118",
@@ -5079,7 +5109,7 @@
   "gui_from_event": "gui_task.c:31",
   "gui_key_ignored": "gui_task.c:26",
   "handle": "boot_proto.c:146",
-  "head_from_file": "OtaService.c:120",
+  "head_from_file": "OtaService.c:154",
   "home_activate": "gui_home.c:100",
   "home_draw": "gui_home.c:83",
   "home_draw_tile": "gui_home.c:64",
@@ -5130,19 +5160,19 @@
   "main": "boot_main.c:204",
   "margin_of": "DpsSafety.c:79",
   "name_is_pkg": "boot_img.c:360",
-  "next_token": "OtaService.c:108",
+  "next_token": "OtaService.c:139",
   "nice_step": "DpsGraph.c:142",
   "noise_cplt": "wave_generator.c:584",
   "noise_dma_irq_disable": "wave_generator.c:539",
   "noise_dma_irq_enable": "wave_generator.c:533",
   "noise_fill": "wave_generator.c:517",
   "noise_half_cplt": "wave_generator.c:579",
-  "ota_abort": "OtaService.c:415",
-  "ota_begin": "OtaService.c:292",
-  "ota_commit": "OtaService.c:380",
-  "ota_data": "OtaService.c:343",
-  "ota_info": "OtaService.c:255",
-  "ota_rollback": "OtaService.c:425",
+  "ota_abort": "OtaService.c:449",
+  "ota_begin": "OtaService.c:326",
+  "ota_commit": "OtaService.c:414",
+  "ota_data": "OtaService.c:377",
+  "ota_info": "OtaService.c:289",
+  "ota_rollback": "OtaService.c:499",
   "ovp_margin": "PID.c:64",
   "p_rd16": "UserDefineManage.c:235",
   "p_rd32": "UserDefineManage.c:240",
@@ -5181,7 +5211,7 @@
   "rd16": "boot_font.c:40",
   "rd32": "boot_font.c:45",
   "read_bootok": "boot_ota.c:34",
-  "read_record": "OtaService.c:88",
+  "read_record": "OtaService.c:96",
   "read_req": "boot_ota.c:13",
   "read_status": "boot_flash.c:79",
   "read_vector": "boot_app.c:10",
@@ -5228,7 +5258,7 @@
   "set_step": "gui_settings.c:665",
   "set_toast_show": "gui_settings.c:554",
   "set_value_text": "gui_settings.c:279",
-  "snapshot_current": "OtaService.c:189",
+  "snapshot_current": "OtaService.c:223",
   "spi_init": "boot_flash.c:45",
   "text_copy": "boot_selftest.c:23",
   "text_width": "DpsGraph.c:287",
@@ -5248,10 +5278,10 @@
   "wavegen_apply_bias": "wave_generator.c:173",
   "wavegen_commit": "wave_generator.c:202",
   "wavegen_stop_dma": "wave_generator.c:188",
-  "write_bootok": "OtaService.c:137",
+  "write_bootok": "OtaService.c:171",
   "write_enable": "boot_flash.c:102",
   "write_file": "boot_storage.c:22",
-  "write_req": "OtaService.c:164",
+  "write_req": "OtaService.c:198",
   "yahei12x12": "font.c:597",
   "yahei16x16": "font.c:473",
   "yahei16x20": "font.c:52",
@@ -5270,6 +5300,9 @@
   "Wdt_GetHungId": "WdtTask.c:305",
   "Wdt_GetLastBootHungId": "WdtTask.c:309",
   "param_write_mirror": "UserDefineManage.c:363",
-  "param_mirror_sync": "UserDefineManage.c:380"
+  "param_mirror_sync": "UserDefineManage.c:380",
+  "Boot_State_Peek": "boot_state.c:125",
+  "close_strict": "OtaService.c:135",
+  "verify_pkg_crc": "OtaService.c:461"
  }
 }

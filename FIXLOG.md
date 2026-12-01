@@ -27,6 +27,9 @@
 | P0-07 | InitTask 初始化失败即死循环，无法降级/恢复 | 系统 / InitTask | 已修复·已上板验证（分级/降级/重试恢复/按键回 bootloader 四路径） | 2026-12-02 |
 | HOTFIX-01 | bootloader「配置文件」自检永远失败 + GUI 无文字/图片 | 参数持久化 / Bootloader / 外部 Flash 资源 | 已修复·已上板验证（启动 9.39 s → 0.78 s，50 个资源文件回灌） | 2026-12-02 |
 | P0-08 | bootloader 在任何挂载失败时自动格式化 | Bootloader / 文件系统 | 已修复·已上板验证（I/O 错误不格式化、真空白卷才格式化） | 2026-12-02 |
+| P0-10 | 手动回滚不校验 PREV.BIN（应用侧） | OTA / OtaService | 已修复·已上板验证（坏快照被拒，status 7） | 2026-12-02 |
+| P0-11 | OTA 状态记录整扇区擦写，掉电即丢 | Bootloader / 状态区 | 已修复·已上板验证（256 槽追加日志 + 300 条压测） | 2026-12-02 |
+| P0-12 | 应用镜像无完整性校验，只看向量表 | Bootloader / 应用校验 | 已修复·已上板验证（坏镜像被挡，有 PREV 则自动恢复） | 2026-12-02 |
 
 ---
 
@@ -1496,3 +1499,114 @@ if (!fs_ok && flash_ok) { Boot_Fs_Format(); }
 - **没有把"应用字库缺失"加进 bootloader 自检**：bootloader 只保证 `boot.bin` 与 `uparam.bin`，21 个字库 / 29 张图仍靠上位机回灌。若将来要真正"自恢复"，需要把资源打进内部 Flash（余量不够）或从 U 盘/上位机拉取。
 - 正式固件必须保持 `BOOT_FS_FAULT=0`；排障固件只用于验证，不要留在设备上。
 - 文档已同步：`docs/Bootloader/boot_fs.md`（三档接口、函数表、约束）、`docs/Bootloader/boot_main.md`（第 6 段与行号、Flash 预算、约束）、`docs/_constraints_bootloader.md`（新增 2 条、改写 1 条）、`docs/INDEX.json`。
+
+## P0-10 手动回滚不校验 PREV.BIN（应用侧）
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-10
+- **状态**：已修复·已上板验证（坏快照被拒，状态码 7）
+- **日期**：2026-12-02
+- **改动文件**：`UserCode/Task/APP/SerialCoreTask/OtaService.c`
+
+### 1. 问题
+
+`OTA_ROLLBACK`(0x35) 只 `f_stat` 一下 `PREV.BIN` 就写 `REQ.BIN(op=2)` 并重启，不校验快照本身是否完整。若 `PREV.BIN` 是上次 `snapshot_current` 中途掉电留下的半截文件，设备会重启进 bootloader、`Boot_Pkg_Load` 判 CRC 失败、停在 `BOOT_Txt_RollbackFail` 暗屏页——应用和回滚都没了，只能进维护模式重烧。
+
+### 2. 根因
+
+回滚决策在应用侧就完成了（写 REQ 并复位），但唯一的完整性检查在 bootloader 的 `Boot_Pkg_Load` 里，**检查失败发生在重启之后**，此时已经没有退路。
+
+### 3. 改动
+
+| 位置 | 改动 |
+|---|---|
+| `OtaService.c:461` | 新增 `static bool verify_pkg_crc(const char *path, const ota_head_t *head)`：读 80 B 包头、复算前 48 B 的 `head_crc`、再按 512 B 分块流式重算 `image_size` 字节的镜像 CRC（`s_crc` 复用同一张半字节表） |
+| `OtaService.c:499` | `ota_rollback()`：`PREV.BIN` 存在 → `verify_pkg_crc` → 通过才 `write_req(OTA_OP_ROLLBACK)`；文件不存在回 `ST_E_NOTFOUND`，CRC 不符回 `ST_E_CRC`(7)，**两种失败都不置 `s_reboot`** |
+| `OtaService.c:135` | 顺带补 `static bool close_strict(FIL *file)`：`f_close` 失败时删掉刚写的文件并返回 false，`ota_begin`/`ota_commit` 改用它（P0-09 的遗留项） |
+
+### 4. 上板验证（COM3）
+
+| 场景 | 做法 | 结果 |
+|---|---|---|
+| 坏快照 | 用 `pmtool.py write` 把 `0:/ota/PREV.BIN` 偏移 100 的字节改成 `ff` | 发 `CMD_OTA_ROLLBACK` → 应答 `status = 7`（`ST_E_CRC`），**设备不重启**（USB 不掉、`CMD_SYS_INFO` 立即可用） |
+
+未测项：「合法 PREV + 手动回滚」的完整链路没单独跑一遍——测试结束时设备上的 `PREV.BIN` 已被删掉（见 P0-12 的"无恢复源"用例）。该链路与 P0-12 的自动恢复共用 bootloader 的 `program()`，而自动恢复路径已在 P0-12 实测通过。
+
+### 5. 取舍
+
+- 校验放在**写 REQ 之前**而不是 bootloader 里：这样失败还能回话给上位机（`ST_E_CRC`），而不是让设备重启后停在暗屏。
+- 流式校验按 512 B 分块读，不额外占 RAM（复用 `s_buf[OTA_CHUNK]` 之外的局部缓冲）。
+
+## P0-11 OTA 状态记录「整扇区擦写」（单条记录，掉电即丢）
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-11
+- **状态**：已修复·已上板验证（日志递增 + 300 条压测 + 正常启动）
+- **日期**：2026-12-02
+- **改动文件**：`Bootloader/Inc/boot.h`、`Bootloader/boot_state.c`、`Bootloader/boot_ota.c`、`Bootloader/boot_app.c`、`UserCode/Task/APP/SerialCoreTask/OtaService.c`
+
+### 1. 问题
+
+`Boot_State_Save` 每次都 `Boot_IntFlash_EraseSector(3)` 擦掉 16 KB 再写一条 56 B 记录。擦除窗口约 26 ms，**期间掉电就整条记录丢失**，下次 `Boot_State_Load` 回落成 `IDLE + fail_count=0`：升级状态机被重置（新固件不再要求 BOOTOK 确认、坏固件也不会累计失败次数触发自动回滚）。
+
+### 2. 根因
+
+状态区只有一个 16 KB 扇区，而 STM32F4 的擦除粒度就是整扇区，**做不了真正的 A/B 双记录**（两个副本在同一扇区，擦除会一起没）。
+
+### 3. 改动（扇区内追加日志）
+
+| 位置 | 改动 |
+|---|---|
+| `Inc/boot.h:66-67` | `BOOT_STATE_SLOT_BYTES = 64`、`BOOT_STATE_SLOT_COUNT = 256`（256×64 = 16 KB 正好占满扇区） |
+| `boot_state.c:83` | `state_scan()`：线性扫 256 槽，跳过空白与 magic/CRC 不合法者，取 `serial` 最大的一条；同时返回第一个空白槽下标与最大 `serial`。**只读** |
+| `boot_state.c:148` | `Boot_State_Save()`：先 `state_scan` 找下一个空白槽；`serial <= max` 时强制 `max+1`（调用方不必维护单调性）；重算 CRC；**只有 256 槽全满才 `Boot_IntFlash_EraseSector(3)`** 并回到槽 0；写完 16 个字后**回读 `state_scan` 校验 magic/serial/crc** |
+| `boot_state.c:125` | 新增 `Boot_State_Peek()`：只读扫描，不回落、不写 Flash（给 `Boot_App_Valid` 每次启动用） |
+| `boot_state.c:134` | `Boot_State_Load()` 改为扫描取最新；找不到才回落默认记录并回写 |
+
+### 4. 上板验证
+
+| 场景 | 做法 | 结果 |
+|---|---|---|
+| 日志递增 | 擦状态区后多次 OTA 提交/重启 | 槽 0 serial 1（默认记录）→ 槽 1 serial 2（WAIT_BOOTOK）→ 槽 2 serial 3（BOOTOK 确认）→ 槽 3 serial 4（自动恢复后），**一条都没被擦掉** |
+| 槽满擦除 | 临时宏 `BOOT_STATE_STRESS` 每次启动连写 300 条（验证后已删） | 256 条写满后擦 sector 3，从槽 0 继续：槽 0 = serial `0x101`(257)、`fail_count=0xfc`、**`app_crc` 保留**；应用正常启动，0.69 s 应答 |
+| 正常启动 | 正式固件 | 0.68 s 进应用；状态记录仍在槽 3（serial 4） |
+
+### 5. 取舍
+
+- **不做真正的双备份**：单扇区物理上做不到；追加日志把「一次保存的坏窗口」从 26 ms 的整扇区擦除缩到 64 B 的写入，且坏一条只丢这一条。
+- **擦除只在槽满时发生**，一次擦除会丢掉全部历史（当前只有 `fail_count` 在用，影响可接受）；没有做「压实/整理」，避免额外复杂度。
+- bootloader 体积：45 184 / 49 152 B（91.93%），比 P0-08 的 44 844 B 增 340 B。
+
+## P0-12 应用镜像无完整性校验（只看向量表）
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-12
+- **状态**：已修复·已上板验证（坏镜像被挡；有 PREV 时自动恢复）
+- **日期**：2026-12-02
+- **改动文件**：`Bootloader/Inc/boot.h`、`Bootloader/boot_app.c`、`Bootloader/boot_ota.c`、`Bootloader/boot_state.c`、`UserCode/Task/APP/SerialCoreTask/OtaService.c`
+
+### 1. 问题
+
+`Boot_App_Valid()` 只看向量表（SP 在 SRAM、PC 在应用区且 Thumb）。部分擦写、位翻转、升级中途掉电都可能留下一个**向量表合法但内容已坏**的镜像，bootloader 照样跳进去 → 应用 HardFault/跑飞，且不会触发任何恢复。
+
+### 2. 改动
+
+| 位置 | 改动 |
+|---|---|
+| `Inc/boot.h:69-80` | `boot_record_t` 从 56 B 扩到 **64 B**：新增 `app_crc`（应用镜像 CRC32，0 表示未知）、`app_size`（镜像字节数）；CRC 覆盖 `offsetof(crc)` 之前的 60 B |
+| `boot_ota.c:94` | `program()` 在 `Boot_State_Save` 前写 `rec->app_crc = pkg.want_crc`、`rec->app_size = pkg.image_size` —— 这两个值来自 `Boot_Pkg_Load` 的包头并对整包**回读校验过** |
+| `boot_app.c:22` | `Boot_App_Valid()` 向量表通过后 `Boot_State_Peek()` 取指纹，若 `app_crc` 非 0/`0xFFFFFFFF` 且 `app_size` 在 `1024..BOOT_APP_SIZE`，按 1024 B 分块 `Boot_Crc32_Update` 重算比对；不符返回 false |
+| `OtaService.c:33-45` | 应用侧 `ota_record_t` 同步为 64 B（同序加 `app_crc/app_size`），`OTA_REC_SLOT_BYTES/COUNT` 对齐 |
+| `OtaService.c:96` | `read_record()` 改为**扫 256 槽取 `serial` 最大者**（P0-11 的日志格式），扫不到才退回「只认槽 0 的 magic」以兼容旧 bootloader |
+
+### 3. 上板验证
+
+| 场景 | 做法 | 结果 |
+|---|---|---|
+| 坏镜像 + 有恢复源 | `mkbad.py` 把应用镜像 offset 0x8000 的 `0x70` 翻成 `0x2A` 烧进 `0x08010000` | bootloader 判 CRC 不符 → 从 `PREV.BIN` 重刷 → `mdw 0x08018000` 恢复成 `0x4629bd70`，槽 3 = serial 4、`app_crc = d76ba78e`，应用正常启动 |
+| 坏镜像 + 无恢复源 | 先 `del 0:/ota/PREV.BIN`，再烧同一个坏镜像 | 应用**始终没启动**：串口收到的是 bootloader 自己的应答（版本串 `XM Power Kit Bootloader`，43 B），证明坏了就不跳 |
+| 正常镜像 | 重烧正式应用 | 0.69 s 应答 `CMD_SYS_INFO`，版本串正确，状态记录 serial 4 有效 |
+
+### 4. 取舍与遗留
+
+- **CRC 校验依赖状态记录**：用 ST-Link 直接烧应用不会更新 `app_crc`，新镜像会被判无效。开发流程改为「烧应用 + `flash erase_address 0x0800C000 0x4000` 擦状态区」，已写进 `docs/_constraints_bootloader.md`。
+- **`program()` 若在 `Boot_State_Save` 失败返回 false**：内部 Flash 已是新镜像、记录还是旧的 → 下次启动判定无效。此时可用 PREV 恢复或擦状态区兜底（已写进 `boot_ota.md` 待确认）。
+- **三项一起提交**：P0-10/11/12 共用 `boot_record_t`（56→64 B）与状态区布局，拆开提交会出现「编译过但结构不匹配」的中间态，因此合成一个提交（commit 消息逐项列出）。
+- 文档已同步：`docs/Bootloader/boot_state.md`（全量重写：日志布局/函数表/约束）、`boot_app.md`（CRC 校验）、`boot_ota.md`（`app_crc` 写入）、`boot_h.md`（结构体/API 索引）、`_OVERVIEW.md`、`docs/UserCode/Task/OtaService.md`（日志扫描/回滚校验/行号）、`docs/_constraints_bootloader.md`（+3 条）、`docs/_constraints_serial.md`（+2 条）、`docs/INDEX.json`（800 函数、约束 437 条）。

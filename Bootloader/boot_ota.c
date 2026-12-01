@@ -124,6 +124,9 @@ static bool program(const char *path, boot_record_t *rec, uint32_t token, bool r
     rec->token      = token;
     rec->fail_count = 0U;
     rec->state      = require_confirm ? BOOT_ST_WAIT_BOOTOK : BOOT_ST_IDLE;
+    /* P0-12：记下刚写入并已回读校验过的镜像指纹，Boot_App_Valid 每次启动据此重算 */
+    rec->app_crc    = pkg.want_crc;
+    rec->app_size   = pkg.image_size;
 
     if (!Boot_State_Save(rec))
     {

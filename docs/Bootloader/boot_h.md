@@ -40,7 +40,7 @@
 |---|---|---|---|
 | `BOOT_REC_MAGIC` | `0x374B4D58U`（'XMK7'） | `45` | 状态记录魔数，主固件 `OtaService.c:29` 同值 |
 | `boot_state_e` | 枚举 | `47-51` | `BOOT_ST_IDLE=0`（稳定，可直接启动）、`BOOT_ST_WAIT_BOOTOK=1`（刚升级，等确认）。**数字与主固件 `OTA_ST_WAIT_BOOTOK=1` 对齐** |
-| `boot_record_t` | 结构体 **56 字节** | `53-62` | `magic`/`serial`/`state`/`fail_count`/`version[32]`/`token`/`crc`。CRC 覆盖 `offsetof(crc)` 之前的 52 字节。主固件同名镜像 `ota_record_t`（`OtaService.c:33-41`）字段顺序完全一致 |
+| `boot_record_t` | 结构体 **64 字节** | `69-80` | `magic`/`serial`/`state`/`fail_count`/`version[32]`/`token`/`app_crc`/`app_size`/`crc`。CRC 覆盖 `offsetof(crc)` 之前的 60 字节。主固件同名镜像 `ota_record_t`（`OtaService.c:33-45`）字段顺序完全一致；`BOOT_STATE_SLOT_BYTES=64`、`BOOT_STATE_SLOT_COUNT=256`（P0-11 追加日志）、`app_crc/app_size` 供 `Boot_App_Valid` 校验镜像（P0-12） |
 | `BOOT_PKG_MAGIC` | `"XMK7OTA1"` | `65` | 升级包魔数 |
 | `BOOT_PKG_HEAD_SIZE` | `80U` | `66` | 包头长度；结构体自然对齐正好 80 字节，**无填充** |
 | `boot_pkg_head_t` | 结构体 80 字节 | `68-78` | `magic[8]`/`version[32]`/`image_size`/`image_crc`/`head_crc`/`load_addr`/`build_time[8]`/`board[16]`；`head_crc` 只覆盖前 48 字节。主固件 `ota_head_t`（`OtaService.h:44-53`）逐字段一致 |
@@ -79,16 +79,16 @@
 
 | 头文件区段 | 行号 | 模块文档 |
 |---|---|---|
-| 升级包解析 / 搬运 / 开机决策 | `128-133` | [boot_img](boot_img.md)、[boot_ota](boot_ota.md) |
+| 升级包解析 / 搬运 / 开机决策 | `149-151` | [boot_img](boot_img.md)、[boot_ota](boot_ota.md) |
 | SPI Flash | `136-140` | [boot_flash](boot_flash.md) |
-| FATFS 挂载 / 格式化 | `143-144` | [boot_fs](boot_fs.md) |
+| FATFS 挂载 / 格式化 | `174-175` | [boot_fs](boot_fs.md) |
 | 出厂初始化 / 读参数 | `157`、`164` | [boot_storage](boot_storage.md) |
-| CRC32 | `167-170` | [boot_crc](boot_crc.md) |
-| 状态记录 | `173-174` | [boot_state](boot_state.md) |
-| 应用校验 / 跳转 | `177-178` | [boot_app](boot_app.md) |
+| CRC32 | `199-202` | [boot_crc](boot_crc.md) |
+| 状态记录 | `83`、`205-206` | [boot_state](boot_state.md) |
+| 应用校验 / 跳转 | `209-210` | [boot_app](boot_app.md) |
 | LED / GPIO 直写 | `181`、`199-201` | [boot_main](boot_main.md) |
 | 自检/故障 | `186-195` | [boot_it](boot_it.md) |
-| 内部 Flash 擦扇区 | `204` | [boot_state](boot_state.md) |
+| 内部 Flash 擦扇区 | `236` | [boot_state](boot_state.md) |
 | 屏幕 / 背光 | `193-195`、`207-214` | [boot_lcd](boot_lcd.md) |
 | 字库 | `217-222` | [boot_font](boot_font.md) |
 | 界面 / 全部文案 | `225-269` | [boot_ui](boot_ui.md) |

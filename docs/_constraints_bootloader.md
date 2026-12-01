@@ -70,7 +70,10 @@
 - [ ] **`REQ.BIN` 读完立刻删除**：靠"消费"而非令牌比对判断是否处理过，否则令牌不一致时请求会被静默忽略 —— `boot_ota.c:166`
 - [ ] **失败计数达 3 次强制回滚**：`ROLLBACK_FAIL_LIMIT` 决定了坏固件最多让设备重启 3 次就必须换回 `PREV.BIN` —— `boot_ota.c:11`、`boot_ota.c:212`
 - [ ] **只有版本号匹配的 `BOOTOK.BIN` 才清零失败计数**：版本不匹配视为"新固件没起来" —— `boot_ota.c:197`
-- [ ] **状态记录带 CRC，覆盖 52 字节**：结构体改字段必须同步改覆盖长度，否则老记录一律判为无效 —— `boot_state.c:41`、`Inc/boot.h:61`
+- [ ] **状态记录带 CRC，覆盖 60 字节**：结构体改字段必须同步改覆盖长度（`offsetof(boot_record_t, crc)`），否则老记录一律判为无效 —— `boot_state.c:41`、`Inc/boot.h:81`
+- [ ] **状态区是 256 槽追加日志，只有槽满才擦扇区**（P0-11）：每次保存写下一个空白槽、`serial` 强制递增；改回「每次擦整扇区」会让掉电丢状态的概率大幅上升 —— `Inc/boot.h:66-67`、`boot_state.c:148`
+- [ ] **记录布局 64 字节，应用侧 `ota_record_t` 必须同序**：`boot_record_t` 加字段（P0-12 的 `app_crc/app_size`）后应用不跟改，状态扫描会取到错位数据 —— `Inc/boot.h:69-80`、`OtaService.c:33-45`
+- [ ] **应用镜像 CRC 只在 `program` 搬运成功后写入**（P0-12）：`Boot_App_Valid` 用它挡坏镜像；**用 ST-Link 直接烧应用不会更新它**，烧完必须 `flash erase_address 0x0800C000 0x4000` 擦状态区，否则新镜像被判无效、应用起不来 —— `Bootloader/boot_app.c:22`、`boot_ota.c:94`
 - [ ] **`Boot_Crc32_Update` 首次必须传 0**：内部先取反，`Legacy` 变体是为兼容早期错误初值而保留的，不能删 —— `boot_crc.c:27`、`boot_crc.c:50`
 
 ## 十、异常处理

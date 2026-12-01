@@ -35,6 +35,7 @@
 #define BOOT_FS_FAULT 0
 #endif
 
+
 #define BOOT_RAM_START      0x20000000U
 #define BOOT_RAM_END        0x20020000U        /* 128KB SRAM */
 
@@ -58,16 +59,28 @@ typedef enum
     BOOT_ST_WAIT_BOOTOK = 1U,   /* 刚升级完，等应用写 BOOTOK 确认 */
 } boot_state_e;
 
+/* 状态区布局（P0-11）：sector3 擦除粒度就是整个 16KB，没法"双槽交替"。
+   改成追加式日志：一条记录 64 B，整扇区 256 个槽位。每次保存写到下一个空白槽，
+   只有 256 个槽全满时才擦一次扇区，因此绝大多数掉电都发生在"旧记录完好"的窗口。
+   加载时扫描全部槽位，取 serial 最大且 CRC 正确的那条。 */
+#define BOOT_STATE_SLOT_BYTES     64U
+#define BOOT_STATE_SLOT_COUNT     256U
+
 typedef struct
 {
     uint32_t magic;          /* BOOT_REC_MAGIC */
-    uint32_t serial;         /* 每次升级/回滚自增 */
+    uint32_t serial;         /* 每次保存自增（Save 内部保证单调递增） */
     uint32_t state;          /* boot_state_e */
     uint32_t fail_count;     /* 升级后连续启动失败次数 */
     char     version[32];    /* 当前内部 Flash 里的版本串 */
     uint32_t token;          /* 已消费的 REQ 令牌 */
+    uint32_t app_crc;        /* 应用区镜像 CRC32（0 = 未知，跳过校验） */
+    uint32_t app_size;       /* 应用镜像字节数 */
     uint32_t crc;            /* 覆盖本结构体 crc 之前的全部字节 */
 } boot_record_t;
+
+/* 状态区扫描结果（只读，不写 Flash） */
+bool Boot_State_Peek(boot_record_t *rec);
 
 /* ============================ 升级包格式 ============================ */
 #define BOOT_PKG_MAGIC      "XMK7OTA1"

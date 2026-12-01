@@ -14,7 +14,7 @@ XM_Power_Kit_V7 的 bootloader 是一个**无操作系统、无动态内存**的
 | 区域 | 起始地址 | 大小 | 扇区 | 内容 |
 |---|---|---|---|---|
 | Bootloader | `0x08000000` | 48KB | sector 0 / 1 / 2（16+16+16） | 本目录全部代码 |
-| OTA 状态 | `0x0800C000` | 16KB | sector 3 | `boot_record_t`（56 字节），CRC 保护 |
+| OTA 状态 | `0x0800C000` | 16KB | sector 3 | `boot_record_t`（64 字节）× 256 槽的**追加日志**，每条独立 CRC；槽满才擦扇区 |
 | 应用 | `0x08010000` | 448KB | sector 4 / 5 / 6 / 7（128+128+128+64） | 主固件 |
 | 外部 Flash 文件系统 | `0:/` | 整片 W25Q（32 或 64MB） | — | FAT，`0:/font`、`0:/ota`、`0:/images`、`0:/uparam.bin` |
 

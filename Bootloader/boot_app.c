@@ -41,7 +41,42 @@ bool Boot_App_Valid(void)
         return false;
     }
 
-    return (pc & 1U) != 0U;
+    if ((pc & 1U) == 0U)
+    {
+        return false;
+    }
+
+    /* P0-12：向量表合法不等于镜像完整（部分擦写、位翻转、升级中断都可能留下
+       "看起来能跳"的坏固件）。状态记录里存了上次写入时回读校验过的镜像 CRC，
+       这里逐块重算比对；记录里没有（0 = 从未记录，例如刚用 ST-Link 烧过）时
+       只做向量表检查，保持开发流程可用。 */
+    {
+        boot_record_t rec;
+
+        if (Boot_State_Peek(&rec) &&
+            (rec.app_crc != 0U) && (rec.app_crc != 0xFFFFFFFFU) &&
+            (rec.app_size >= 1024U) && (rec.app_size <= BOOT_APP_SIZE))
+        {
+            uint32_t crc  = 0U;
+            uint32_t addr = BOOT_APP_ADDR;
+            uint32_t end  = BOOT_APP_ADDR + rec.app_size;
+
+            while (addr < end)
+            {
+                uint32_t n = ((end - addr) > 1024U) ? 1024U : (end - addr);
+
+                crc = Boot_Crc32_Update(crc, (const void *)addr, n);
+                addr += n;
+            }
+
+            if (crc != rec.app_crc)
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 void Boot_App_Jump(void)

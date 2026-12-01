@@ -1,6 +1,6 @@
 # boot_ota（boot_ota.c）
 
-> 组件文档 | 代码行数：241 | 最后核对：`bd51f29`
+> 组件文档 | 代码行数：244 | 最后核对：本次 P0-12 提交
 
 ## 一、总作用
 
@@ -19,11 +19,11 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `void Boot_Ota_Boot(void)` | `boot_ota.c:148` | 三段式决策，见下方时序图。无返回值，失败通过屏幕提示体现 |
+| `void Boot_Ota_Boot(void)` | `boot_ota.c:151` | 三段式决策，见下方时序图。无返回值，失败通过屏幕提示体现 |
 | `static bool read_req(boot_req_t *req)` | `boot_ota.c:13` | 打开 `REQ.BIN` 读 8 字节并校验 `crc`（标准或 legacy 两种算法任一成立）。文件不存在/长度不对 → `false` |
 | `static bool read_bootok(boot_bootok_t *ok)` | `boot_ota.c:34` | 打开 `BOOTOK.BIN` 读 44 字节，校验 `magic=='BOK1'` + 前 40 字节 CRC（两种算法任一） |
 | `static void ui_progress(uint8_t stage, uint16_t percent)` | `boot_ota.c:56` | 把三阶段进度映射成总进度并刷进度条：**擦除 0~30%、写入 30~90%、回读 90~100%**；阶段切换时同时刷新状态行（`Erase/Write/Check` 文案），阶段号用 `static last_stage` 去重 |
-| `static bool program(const char *path, boot_record_t *rec, uint32_t token, bool require_confirm)` | `boot_ota.c:94` | **搬运一次升级**：切到升级界面 → `Boot_Pkg_Load` → 显示版本/大小/CRC → `Boot_Pkg_Flash` → 更新记录（`version`/`serial+1`/`token`/`fail_count=0`/`state`）→ `Boot_State_Save` → 删 `REQ.BIN` 与 `BOOTOK.BIN` → **若 path 不是 PREV.BIN 就删掉该包** → 显示"升级完成，正在重启"。任一步失败只报错误行并返回 `false` |
+| `static bool program(const char *path, boot_record_t *rec, uint32_t token, bool require_confirm)` | `boot_ota.c:94` | **搬运一次升级**：切到升级界面 → `Boot_Pkg_Load` → 显示版本/大小/CRC → `Boot_Pkg_Flash` → 更新记录（`version`/`serial+1`/`token`/`fail_count=0`/`state`/`app_crc=pkg.want_crc`/`app_size=pkg.image_size`）→ `Boot_State_Save` → 删 `REQ.BIN` 与 `BOOTOK.BIN` → **若 path 不是 PREV.BIN 就删掉该包** → 显示"升级完成，正在重启"。任一步失败只报错误行并返回 `false`。`app_crc/app_size` 是 P0-12 加给 `Boot_App_Valid` 的镜像指纹，**必须与镜像同一次写入** |
 
 ### `Boot_Ota_Boot` 决策链（`boot_ota.c:155` ~ `boot_ota.c:240`）
 
@@ -68,6 +68,7 @@ have_pkg = Boot_FindPackage(path)         // 优先 FW.BIN，否则 /ota 下第�
 
 ## 六、待确认
 
+- `program` 若在 `Boot_Pkg_Flash` 成功、`Boot_State_Save` 失败时返回 false，内部 Flash 里已是新镜像但记录仍是旧的（`app_crc` 指向旧镜像）→ 下次启动 `Boot_App_Valid` 按旧 CRC 判定新镜像无效、拒绝跳转。此时可用 `PREV.BIN` 恢复，或擦状态区后让向量表检查兜底。
 - `boot_ota.c:197` 用 `strncmp(ok.version, rec.version, sizeof(rec.version))` 比较 32 字节全串；`rec.version` 在 `program` 里已 `memset` 清零后逐字符拷贝，不会越界，但若应用写的 BOOTOK 版本串正好 32 字节无 '\0'，比较结果依赖 `strncmp` 遇到 '\0' 的行为。
 - 第 ① 段 `op == UPGRADE` 但 `have_pkg == false` 时，先画 `Boot_Txt_WriteFail` 再尝试回滚；提示语义上更像是"未找到升级包"（`Boot_Txt_NoPkg` 已定义但**在本文件里没有被使用**）。
 - `boot_ota.c:206-210`：`fail_count` 达到 `0xFF` 后不再增长，但每次启动仍然会 `Boot_State_Save`（擦写 sector 3）。极端情况下（`PREV.BIN` 也坏）会每次上电都擦一次内部 Flash。

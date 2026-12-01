@@ -29,7 +29,9 @@ extern uint32_t _image_end;
 #define OTA_REC_MAGIC       0x374B4D58U      /* 'XMK7' */
 #define OTA_ST_WAIT_BOOTOK  1U               /* bootloader 刚升级完，等应用确认 */
 
-/* 与 bootloader 一致的内部 Flash 状态记录（只读，写由 bootloader 负责） */
+/* 与 bootloader 一致的内部 Flash 状态记录（只读，写由 bootloader 负责）
+   P0-11：bootloader 改成追加式日志（64 B/槽、256 槽），这里必须按同样布局扫描；
+   P0-12：新增 app_crc/app_size，bootloader 用它校验应用镜像完整性。 */
 typedef struct {
     uint32_t magic;
     uint32_t serial;
@@ -37,8 +39,13 @@ typedef struct {
     uint32_t fail_count;
     char     version[32];
     uint32_t token;
+    uint32_t app_crc;
+    uint32_t app_size;
     uint32_t crc;
 } ota_record_t;
+
+#define OTA_REC_SLOT_BYTES  64U
+#define OTA_REC_SLOT_COUNT  256U
 
 static FIL        s_file;
 static bool       s_open;
@@ -85,14 +92,38 @@ static uint32_t app_image_size(void) {
     return (uint32_t)&_image_end - OTA_APP_ADDR;
 }
 
+/* 扫描状态区日志，取 serial 最大且 CRC 正确的记录（只读） */
 static void read_record(ota_record_t *rec) {
+    const ota_record_t *best = NULL;
+    uint32_t best_serial = 0U;
+
+    for (uint32_t i = 0U; i < OTA_REC_SLOT_COUNT; i++) {
+        const ota_record_t *r =
+            (const ota_record_t *)(OTA_REC_ADDR + (i * OTA_REC_SLOT_BYTES));
+
+        if (r->magic != OTA_REC_MAGIC) {
+            continue;
+        }
+        /* CRC 覆盖 crc 之前的 60 字节 */
+        if (r->crc != crc_update(0U, r, 60U)) {
+            continue;
+        }
+        if ((best == NULL) || (r->serial >= best_serial)) {
+            best = r;
+            best_serial = r->serial;
+        }
+    }
+
+    if (best != NULL) {
+        *rec = *best;
+        return;
+    }
+
+    /* 兼容旧 bootloader：记录只在槽 0，且当年 CRC 算错（bootloader 侧也认这个旧算法），
+       所以这里退化成只看 magic —— 否则旧固件写的合法记录会被判无效、令牌算错。 */
     const ota_record_t *flash = (const ota_record_t *)OTA_REC_ADDR;
 
     *rec = *flash;
-    /* 这里只做只读判断（令牌 / 状态），CRC 校验交给 bootloader：
-       早期 bootloader 写记录时 CRC 算错（恒为 0），若在这里也校验 CRC，
-       就会把合法记录当无效 → 令牌算错 → 升级请求被当成“已消费”被忽略。
-       所以只要 magic 对就采信内容。 */
     if (rec->magic != OTA_REC_MAGIC) {
         memset(rec, 0, sizeof(*rec));
     }
@@ -106,10 +137,13 @@ static bool close_strict(FIL *file) {
 }
 
 static uint32_t next_token(void) {
-    /* 直接用 bootloader 写的令牌字段 +1。空白 Flash 是 0xFFFFFFFF，按 0 处理。
-       这样一定比 bootloader 记录里的那个值大，不会被误判成“已消费的请求”。 */
-    const ota_record_t *flash = (const ota_record_t *)OTA_REC_ADDR;
-    uint32_t token = flash->token;
+    /* 用 bootloader 最新记录里的令牌 +1（空白 Flash 是 0xFFFFFFFF，按 0 处理）。
+       这样一定比记录里的那个值大，不会被误判成“已消费的请求”。 */
+    ota_record_t rec;
+
+    read_record(&rec);
+
+    uint32_t token = rec.token;
 
     if (token == 0xFFFFFFFFU) {
         token = 0U;
@@ -422,11 +456,54 @@ static uint8_t ota_abort(void) {
     return ST_OK;
 }
 
+/* P0-10：回滚源不只是"magic 对"就行——PREV.BIN 被截断/位翻转后刷进去等于把坏镜像当可用版本。
+   先把包头 CRC 与整段镜像 CRC 都验证一遍，任何一项不符就拒绝回滚并上报 ST_E_CRC。 */
+static bool verify_pkg_crc(const char *path, const ota_head_t *head) {
+    FIL      file;
+    UINT     br = 0U;
+    uint32_t crc = 0U;
+    uint32_t left;
+    bool     ok;
+
+    if (head->head_crc != crc_update(0U, head, 48U)) {
+        return false;
+    }
+    if ((head->image_size == 0U) || (head->image_size > OTA_APP_MAX)) {
+        return false;
+    }
+    if (f_open(&file, path, FA_READ) != FR_OK) {
+        return false;
+    }
+    if (f_lseek(&file, OTA_HEAD_SIZE) != FR_OK) {
+        (void)f_close(&file);
+        return false;
+    }
+
+    left = head->image_size;
+    ok = true;
+    while (left > 0U) {
+        UINT want = (left > OTA_CHUNK) ? OTA_CHUNK : (UINT)left;
+
+        if ((f_read(&file, s_buf, want, &br) != FR_OK) || (br != want)) {
+            ok = false;
+            break;
+        }
+        crc = crc_update(crc, s_buf, br);
+        left -= want;
+    }
+    (void)f_close(&file);
+
+    return ok && (crc == head->image_crc);
+}
+
 static uint8_t ota_rollback(void) {
     ota_head_t head;
 
     if (!head_from_file(OTA_FILE_PREV, &head)) {
         return ST_E_NOTFOUND;
+    }
+    if (!verify_pkg_crc(OTA_FILE_PREV, &head)) {
+        return ST_E_CRC;
     }
     if (!write_req(OTA_OP_ROLLBACK)) {
         return ST_E_FS;
