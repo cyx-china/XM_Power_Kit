@@ -15,6 +15,7 @@
 | P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（等 bootloader 批量验证） | 2026-12-01 |
 | P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·未上板（需注入 close 失败） | 2026-12-01 |
 | P0-14 | DMM 二极管/电阻计算的除零与 NaN | DMM | 已修复·已上板验证判定函数（10 组边界输入） | 2026-12-01 |
+| P0-06 | Error_Handler 只闪灯不死机复位 | 系统 / main | 已修复·已上板验证（注入错误→记录→复位→恢复） | 2026-12-01 |
 
 ---
 
@@ -655,4 +656,129 @@ if (DMM_Current_OL || !isfinite(Current)) { ... 画 OL ... }
 - **界面肉眼确认未做**：本机没有实体按键输入，进不了 DMM 页看 `OL` / 电阻 / 压降的实际显示。已验证的是"判定结果正确"，不是"画面正确"。
 - `dmm_rel_ref`（`:529`）在电阻 REL 模式下也会调用 `dmm_res_compute()`，此时若算出 inf/NaN 会存进 REL 基准，之后 `Res -= inf` 仍然是 inf → 走 OL 分支，**不会**产生乱码，所以本次没动。
 - 参数侧 NaN 的根因在 `UserParam_LoadAllValues_NoLock()`（P0-01 的 4.6 节），由 **P0-04** 统一处理；本项只是让坏参数不再画出乱码。
+
+---
+
+## P0-06 Error_Handler 只闪灯不死机复位
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-06
+- **状态**：代码已修复，**已上板验证（注入致命错误 → 记录 → 2s 复位 → 再次失败 → 第三次启动恢复）**
+- **涉及文件**：`Core/Src/main.c`、`Core/Inc/main.h`、`STM32F407XX_FLASH.ld`、`UserCode/Task/InitTask.c`
+
+### 1. 问题
+
+原实现：
+
+```c
+void Error_Handler(void)
+{
+  //__disable_irq();
+  while (1)
+  {
+    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_0);
+    HAL_Delay(100);
+  }
+}
+```
+
+- 设备**挂着但不复位**：LCD 停在最后一帧，上位机超时，用户看到的是"死机"而不是"重启"；
+- 没有看门狗（P0-05 未做），这个死循环就是终点；
+- 错误信息什么都没有留下，复位后也查不到原因；
+- 调用点全是 `Error_Handler()`，没有参数，HAL 库内部（`adc.c`/`dac.c`/`dma.c`/`fsmc.c`）也调它，所以**不能改成带参函数**，只能另开一个入口。
+
+### 2. 改动
+
+#### 2.1 跨复位错误记录（`.noinit`）
+
+`STM32F407XX_FLASH.ld` 在 `.bss` 与 `._user_heap_stack` 之间加了一段：
+
+```ld
+  .noinit (NOLOAD) :
+  {
+    . = ALIGN(4);
+    *(.noinit)
+    *(.noinit*)
+    . = ALIGN(4);
+  } >RAM
+```
+
+`startup_stm32f407xx.s` 的清零循环只清 `_sbss.._ebss`，`.noinit` 在 `_ebss` 之后（map 里是 `0x20010A84`，长度 16），所以**软复位不会覆盖**，只有断电才丢——正好符合"下一次启动报告上一次错误"的语义。
+
+记录结构（`Core/Inc/main.h` 的 USER CODE 区）：
+
+```c
+#define SYS_ERROR_MAGIC   0x45525231U        /* 'ERR1' */
+#define SYS_ERROR_UNKNOWN 0xFFFFFFFFU
+typedef struct {
+    uint32_t magic;    /* SYS_ERROR_MAGIC 才认为记录有效 */
+    uint32_t code;     /* 调用点传入的错误码 */
+    uint32_t tick;     /* 出错时的 HAL_GetTick() */
+    uint32_t count;    /* 连续进入致命错误的次数 */
+} sys_error_t;
+void Error_Handler_Report(uint32_t code);
+const volatile sys_error_t *ErrorLog_Get(void);
+```
+
+#### 2.2 `Error_Handler_Report()`（main.c USER CODE 0 区）
+
+```c
+void Error_Handler_Report(uint32_t code)
+{
+    if (g_sys_error.magic != SYS_ERROR_MAGIC) { g_sys_error.count = 0U; }
+    g_sys_error.magic = SYS_ERROR_MAGIC;
+    g_sys_error.code  = code;
+    g_sys_error.tick  = HAL_GetTick();
+    g_sys_error.count++;
+
+    /* 红灯常亮（PC0 = SYS_LED）；错误可能发生在 GPIO 初始化之前，先补一次配置 */
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    ... HAL_GPIO_Init / HAL_GPIO_WritePin ...
+
+    /* 约 2s 忙等：DWT 周期计数器，不依赖 SysTick/中断 */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    DWT->CYCCNT = 0U;
+    while ((DWT->CYCCNT < SystemCoreClock * 2U) && (guard < 40000000U)) { guard++; }
+
+    NVIC_SystemReset();
+    for (;;) { }
+}
+```
+
+`Error_Handler()` 本身变成一行 `Error_Handler_Report(SYS_ERROR_UNKNOWN);`（仍在 USER CODE 区内），所以 HAL 库内部的所有调用点自动获得新行为，不用改 CubeMX 生成的代码。
+
+#### 2.3 下次启动怎么"报告"
+
+`UserCode/Task/InitTask.c` 的 `Start_InitTask()` 一进来就读记录：
+
+- 有记录：通过 `huart3` 打一行 `Last fatal error: 0x........ count=N tick=N`；
+- 初始化失败页（红屏/状态表）底部再画一行 `LAST ERR 0x........ xN`（y=222，红字，用英文字形避免字体缺字）；
+- 没有记录：什么都不做，正常启动零开销。
+
+### 3. 上板验证
+
+在 `Start_InitTask()` 开头临时插一段自检："记录存在且 `count < 2` 就主动 `Error_Handler_Report(0xE0000001)`"，于是前两次启动必然走致命错误路径，第三次必须正常起来。
+
+| 观察点 | 内容 | 结论 |
+|---|---|---|
+| 烧写后 1.5s 读 PC | `0x08029746` | 正在 `Error_Handler_Report()` 里（函数入口 `0x080296D0`，偏移 0x76 落在 DWT 等待循环） |
+| OpenOCD 日志 | 两次 `external reset detected` | 确实复位了两次，不是挂着 |
+| `mdw 0x20010A84 4` | `45525231 E0000001 00000001 00000002` | magic=`'ERR1'`、code=`0xE0000001`、tick=1、count=2 |
+| 8s 后 PC / 串口 | `0x08018382`（任务上下文）+ `CMD_SYS_INFO` 应答正常 | 第三次启动成功，**没有变成复位循环** |
+
+两次复位都在 8s 内完成（每次约 2s 等待 + 启动时间），满足"3s 内复位"。
+
+自检代码已删除，重新构建烧写，串口正常。
+
+### 4. 构建
+
+- text **173892**（P0-14 后是 173524，+368 B）/ data 33544 / bss 72592（+16，就是 `g_sys_error`）。
+- `.noinit` 在 map 中位于 `0x20010A84`，`._user_heap_stack` 从 `0x20010A94` 开始，RAM 仍余量充足。
+
+### 5. 遗留与注意
+
+- **与 P0-05（IWDG）的相互作用**：这里的 2s 忙等期间**不喂狗**。IWDG 一旦启用，超时必须 > 2s（或在这段忙等里喂一次，但那时不能依赖中断）。做 P0-05 时必须一起看这条。
+- `SYS_LED` 的有效电平没有在代码里写死依据（`gpio.c` 初始化时写高），本项只保证"错误时灯是常亮/常灭的稳定态"，不保证"红"。实际颜色未肉眼确认。
+- 失败页那行 `LAST ERR ...` 的显示效果没看到（本机无法让初始化失败并拍照）；只验证了记录与串口报告。
+- `ErrorLog_Get()` 的返回值是 `const volatile sys_error_t *`，调用方只读；清空靠断电。
 

@@ -63,6 +63,20 @@ void Start_InitTask(void *argument)
   // 初始化USB设备驱动
   MX_USB_DEVICE_Init();
 
+  // 报告上一次的致命错误（记录在 .noinit，见 Error_Handler_Report）：
+  // 没有记录时什么都不做，不影响正常启动。
+  const volatile sys_error_t *err = ErrorLog_Get();
+  if ((err->magic == SYS_ERROR_MAGIC) && (err->code != 0U)) {
+    char emsg[56];
+    int  elen = snprintf(emsg, sizeof(emsg),
+                         "Last fatal error: 0x%08lX count=%lu tick=%lu\r\n",
+                         (unsigned long)err->code, (unsigned long)err->count,
+                         (unsigned long)err->tick);
+    if (elen > 0) {
+      HAL_UART_Transmit(&huart3, (uint8_t *)emsg, (uint16_t)elen, 100U);
+    }
+  }
+
   // 开始系统初始化
   bool result = Sys_Init();
   if (result == true) {
@@ -98,6 +112,14 @@ void Start_InitTask(void *argument)
   if (!MCP4725_DC_pass) {GFX_DrawString(240,147,"FAIL",&yahei16x16,0xf800,0x0000,-3);}
   if (!MCP4725_OSC_pass) {GFX_DrawString(240,175,"FAIL",&yahei16x16,0xf800,0x0000,-3);}
   if (!UserParam_pass) {GFX_DrawString(240,203,"FAIL",&yahei16x16,0xf800,0x0000,-3);}
+
+  // 上一次还是死在致命错误里（P0-06）：把错误码和重启次数打在屏底，方便现场看
+  if ((err->magic == SYS_ERROR_MAGIC) && (err->code != 0U)) {
+    char etext[40];
+    (void)snprintf(etext, sizeof(etext), "LAST ERR 0x%08lX x%lu",
+                   (unsigned long)err->code, (unsigned long)err->count);
+    GFX_DrawString(20,222,etext,&yahei16x16,0xf800,0x0000,-3);
+  }
 
   char message[40];
   for(;;){

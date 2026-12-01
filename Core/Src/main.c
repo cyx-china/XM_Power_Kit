@@ -58,7 +58,8 @@ char Sys_Version[30] = SYS_VERSION_CODE;
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+/* 放在 .noinit：startup 只清 .bss，软复位后还能读到上一次为什么重启（P0-06） */
+__attribute__((section(".noinit"))) volatile sys_error_t g_sys_error;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -70,7 +71,55 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/**
+ * @brief  记录致命错误并复位（不返回）
+ * @param  code: 调用点自定义的错误码；HAL 库内部的调用统一用 SYS_ERROR_UNKNOWN
+ * @note   旧实现是 while(1) 里 PC0 快闪 + HAL_Delay：设备挂着不死机、
+ *         LCD 停在最后一帧、上位机超时，没有看门狗就永远不会恢复。
+ *         现在：记录 -> 红灯常亮 -> 约 2s 后 NVIC_SystemReset()。
+ *         记录写在 .noinit，下次启动可以读出来。
+ *         不依赖 HAL_Delay：SysTick 可能还没起来或已被关掉；
+ *         这里用 DWT 周期计数器做纯忙等，并留一个循环上限兜底。
+ */
+void Error_Handler_Report(uint32_t code)
+{
+    if (g_sys_error.magic != SYS_ERROR_MAGIC) {
+        g_sys_error.count = 0U;
+    }
+    g_sys_error.magic = SYS_ERROR_MAGIC;
+    g_sys_error.code  = code;
+    g_sys_error.tick  = HAL_GetTick();
+    g_sys_error.count++;
 
+    /* 红灯常亮（PC0 = SYS_LED）。错误可能发生在 GPIO 初始化之前，先补一次配置 */
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    GPIO_InitTypeDef led = {0};
+    led.Pin   = SYS_LED_Pin;
+    led.Mode  = GPIO_MODE_OUTPUT_PP;
+    led.Pull  = GPIO_NOPULL;
+    led.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(SYS_LED_GPIO_Port, &led);
+    HAL_GPIO_WritePin(SYS_LED_GPIO_Port, SYS_LED_Pin, GPIO_PIN_SET);
+
+    /* 约 2s 忙等：DWT 周期计数器计 SystemCoreClock*2 个周期（不依赖中断） */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    DWT->CYCCNT = 0U;
+    const uint32_t target = SystemCoreClock * 2U;
+    uint32_t guard = 0U;
+    while ((DWT->CYCCNT < target) && (guard < 40000000U)) {
+        guard++;
+    }
+
+    NVIC_SystemReset();
+
+    for (;;) { }        /* 理论上到不了这里 */
+}
+
+const volatile sys_error_t *ErrorLog_Get(void)
+{
+    return &g_sys_error;
+}
 /* USER CODE END 0 */
 
 /**
@@ -221,13 +270,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  //__disable_irq();
-  while (1)
-  {
-    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_0);
-    HAL_Delay(100);
-  }
+  /* 记录 + 复位，见 Error_Handler_Report()。这里的调用点在 HAL 库内部，没有更具体的信息 */
+  Error_Handler_Report(SYS_ERROR_UNKNOWN);
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

@@ -125,7 +125,20 @@ void Error_Handler(void);
 #define SW_200_GPIO_Port GPIOE
 
 /* USER CODE BEGIN Private defines */
+/* 致命错误记录（P0-06）：存在 .noinit，软复位不清零，上电才丢失 */
+#define SYS_ERROR_MAGIC   0x45525231U        /* 'ERR1' */
+#define SYS_ERROR_UNKNOWN 0xFFFFFFFFU        /* 没有明确码的调用点（HAL 库内部） */
 
+typedef struct {
+    uint32_t magic;      /* SYS_ERROR_MAGIC 才认为记录有效 */
+    uint32_t code;       /* 调用点传入的错误码 */
+    uint32_t tick;       /* 出错时的 HAL_GetTick()（0 = 早于 SysTick） */
+    uint32_t count;      /* 连续进入致命错误的次数 */
+} sys_error_t;
+
+/* 记录并复位（不返回）；ErrorLog_Get() 返回上一次的记录 */
+void Error_Handler_Report(uint32_t code);
+const volatile sys_error_t *ErrorLog_Get(void);
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus
