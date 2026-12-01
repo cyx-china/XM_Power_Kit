@@ -13,6 +13,7 @@
 | P0-16 | AWG 波形库负向钳位是死代码 | AWG / Algorithm | 已修复·上板对照（本平台无可观测差异，属 UB/告警清理） | 2026-12-01 |
 | P0-15 | DSO 软件触发微调的循环上界是魔法数字 | DSO | 已修复·已上板自检（边界统计） | 2026-12-01 |
 | P0-13 | bootloader 应答缓冲区 513B 与协议上限 512B 不一致 | Bootloader / 协议 | 已修复·未上板（等 bootloader 批量验证） | 2026-12-01 |
+| P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·未上板（需注入 close 失败） | 2026-12-01 |
 
 ---
 
@@ -471,4 +472,89 @@ static void reply(uint8_t cmd, uint8_t seq, uint8_t status, const uint8_t *data,
 
 - **上板验证未做**（计划同上）。验收标准：构造 512 字节数据调用 `reply()` 时，上位机收到 `ST_E_PARAM`（而不是超时）；正常 `FS_READ`（≤434 字节数据）行为不变。
 - **应用侧有同型问题**：`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:33-38` 也是 `s_rsp[PROTO_MAX_PAYLOAD]` + `SerialProto_Send(..., s_rsp, data_len + 1U)`，没有 `data_len + 1 ≤ 512` 的检查。当前 `FileService`（434）与 `Ota_Handle`（小应答）都到不了 512，所以同样只是潜在缺陷；**本次未改应用侧**（P0-13 只点了 bootloader），建议随 P1 的协议层整理一起加同一个守卫。
+
+---
+
+## P0-09 OTA 提交忽略 f_close 返回值
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-09
+- **状态**：代码已修复，应用编译通过，**未上板**（需注入 `f_close` 失败，见第 4 节）
+- **涉及文件**：`UserCode/Task/APP/SerialCoreTask/OtaService.c`
+
+### 1. 问题
+
+`ota_commit()` 在升级包收完之后是这么写的：
+
+```c
+(void)f_close(&s_file);
+s_open = false;
+if (!snapshot_current()) { ... }
+if (!write_req(OTA_OP_UPGRADE)) { return ST_E_FS; }
+s_reboot = true;
+return ST_OK;
+```
+
+`f_close()` 是 FatFs 把文件最后一段数据、目录项、FAT 链**真正写出去**的地方（`f_write` 只写窗口缓冲）。它失败意味着升级包在介质上其实缺一截，但代码继续往下走：快照 → 写 REQ → 重启。bootloader 醒来后会拿一个缺尾巴的包去写内部 Flash。
+
+验收标准里那句"OTA 状态保持旧版本"，在 `f_close` 失败时是不成立的。
+
+同样的 `(void)f_close` 还出现在：
+
+- `write_req()`：REQ 文件没落盘，但函数返回成功 → 上位机以为要升级了，重启后 bootloader 什么也没做；
+- `snapshot_current()`：回滚快照 PREV.BIN 没落盘，但函数返回成功 → 回滚时读到坏快照（与 P0-10 呼应）。
+
+### 2. 改动
+
+新增一个**唯一入口**，避免以后再有人写 `(void)f_close`：
+
+```c
+/* FatFs 的 f_close 会做最后的目录项/缓冲回写，失败意味着"以为写进去了其实没有"。
+   FileService.c 的 fs_write 已经严格检查这一点，OTA 这边以前一律 (void)f_close，
+   等于把"快照/请求/升级包没落盘"当成成功（P0-09）。 */
+static bool close_strict(FIL *file) {
+    return f_close(file) == FR_OK;
+}
+```
+
+`ota_commit()` 改为：
+
+```c
+/* 升级包的最后一段到这里才真正落盘：f_close 失败就不能继续快照/写 REQ/重启，
+   否则 bootloader 会把一个缺尾巴的包当成已安装（P0-09）。 */
+if (!close_strict(&s_file)) {
+    s_open = false;
+    (void)f_unlink(OTA_FILE_FW);     /* 包不完整，删掉让主机重传 */
+    s_written = 0U;
+    return ST_E_FS;
+}
+s_open = false;
+```
+
+`write_bootok()` / `write_req()` 改为 `bool okc = close_strict(&file); return okw && okc;`，`snapshot_current()` 的收尾改为 `return close_strict(&file);`。
+
+这样三处"commit 决策"都建立在"数据真的到了介质上"这个前提上；失败时：
+
+| 函数 | 失败后的状态 | 上位机看到 |
+|---|---|---|
+| `ota_commit` | 临时包被删除、`s_open=false`、**不写 REQ、不重启** | `ST_E_FS`，可以整包重传 |
+| `write_req` | REQ 文件要么旧内容要么不存在，`s_reboot` 不会被置位 | `ST_E_FS` |
+| `snapshot_current` | PREV.BIN 可能不完整，`ota_commit` 走 `f_unlink(OTA_FILE_FW)` 分支 | `ST_E_FS` |
+
+### 3. 构建
+
+- text 173340（+28 B）/ data 33540 / bss 72568，无新告警。
+
+### 4. 为什么没有上板
+
+要触发这条分支必须让 `f_close` 失败，正常板子上做不到。可选的注入手段都不理想：
+
+- 在 `close_strict()` 里临时改成 `return false` 跑一次——能验证"失败后的行为"（不写 REQ、不重启、回 `ST_E_FS`），但需要先跑通一次完整的 OTA 上传（约 200KB，串口 ~30s），而 `ota_begin` 之后 `s_reboot` 前的任何一步都会影响板子的实际升级状态；
+- 拔卡/断电注入会污染外部 Flash 的 OTA 目录。
+
+因此本项的处理是：**先改代码，等 bootloader 批量验证那一轮一起做**（那时已经备份了 bootloader、OTA 状态区和 `0:/uparam.bin`，可以放心测一次完整 OTA + 一次 `close_strict` 强制失败）。
+
+### 5. 遗留
+
+- 上板验证未做（计划同上）；验收标准：强制 `close_strict()` 返回 false 时，上位机收到 `ST_E_FS`，板子不重启，`0:/ota/FW.BIN` 被删除，再次 OTA 能正常开始。
+- `OtaService.c` 里仍有 3 处 `(void)f_close`：`head_from_file()`（只读，失败无所谓）、`ota_abort()`（本来就要删文件）、`snapshot_current()` 的两个错误分支（已经在返回 false 的路径上）——这几处**故意**保持忽略，不是漏改。
 

@@ -98,6 +98,13 @@ static void read_record(ota_record_t *rec) {
     }
 }
 
+/* FatFs 的 f_close 会做最后的目录项/缓冲回写，失败意味着"以为写进去了其实没有"。
+   FileService.c 的 fs_write 已经严格检查这一点，OTA 这边以前一律 (void)f_close，
+   等于把"快照/请求/升级包没落盘"当成成功（P0-09）。 */
+static bool close_strict(FIL *file) {
+    return f_close(file) == FR_OK;
+}
+
 static uint32_t next_token(void) {
     /* 直接用 bootloader 写的令牌字段 +1。空白 Flash 是 0xFFFFFFFF，按 0 处理。
        这样一定比 bootloader 记录里的那个值大，不会被误判成“已消费的请求”。 */
@@ -150,8 +157,8 @@ static bool write_bootok(const char *version) {
         return false;
     }
     bool okw = (f_write(&file, &ok, sizeof(ok), &bw) == FR_OK && bw == sizeof(ok));
-    (void)f_close(&file);
-    return okw;
+    bool okc = close_strict(&file);
+    return okw && okc;
 }
 
 static bool write_req(uint16_t op) {
@@ -174,8 +181,8 @@ static bool write_req(uint16_t op) {
         return false;
     }
     bool ok = (f_write(&file, &req, sizeof(req), &bw) == FR_OK && bw == sizeof(req));
-    (void)f_close(&file);
-    return ok;
+    bool okc = close_strict(&file);
+    return ok && okc;
 }
 
 /* ============================ 回滚快照 ============================ */
@@ -214,8 +221,8 @@ static bool snapshot_current(void) {
         }
     }
 
-    (void)f_close(&file);
-    return true;
+    /* 快照是回滚的唯一来源：没收尾干净就当作没做成（P0-09） */
+    return close_strict(&file);
 }
 
 /* ============================ 启动确认 ============================ */
@@ -381,7 +388,14 @@ static uint8_t ota_commit(void) {
         return ST_E_CRC;
     }
 
-    (void)f_close(&s_file);
+    /* 升级包的最后一段到这里才真正落盘：f_close 失败就不能继续快照/写 REQ/重启，
+       否则 bootloader 会把一个缺尾巴的包当成已安装（P0-09）。 */
+    if (!close_strict(&s_file)) {
+        s_open = false;
+        (void)f_unlink(OTA_FILE_FW);     /* 包不完整，删掉让主机重传 */
+        s_written = 0U;
+        return ST_E_FS;
+    }
     s_open = false;
 
     /* 先把当前运行的镜像存成 PREV.BIN，升级失败才有得回滚 */
