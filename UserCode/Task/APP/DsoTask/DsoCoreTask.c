@@ -125,7 +125,7 @@ void Refresh_WaveInfo(void);
 
 // 触发相关函数
 static void TriggerHandler(void);
-static int16_t Software_Trigger_FineTune(const uint8_t* buffer, EdgeType_e edge_type);
+static int16_t Software_Trigger_FineTune(const uint8_t* buffer, uint16_t len, EdgeType_e edge_type);
 void TriggerVoltage_Set(int8_t offset);
 
 // 数据处理函数
@@ -360,7 +360,7 @@ void Start_DsoCoreTask(void *argument) {
             // Refresh_DSO_Waveform 会把 raw_sorted_buf 覆盖掉，之后再做 FFT 就没有数据了
             Calculate_WaveParas();
             // 软件触发微调
-            software_offset = Software_Trigger_FineTune(DSO_SAMPLE_SHOW_BUFFER, EdgeType);
+            software_offset = Software_Trigger_FineTune(DSO_SAMPLE_SHOW_BUFFER, DSO_ShowBuffer_Deep, EdgeType);
             // 刷新LCD波形显示
             Refresh_DSO_Waveform(DSO_SAMPLE_SHOW_BUFFER, offset_h, offset_w);
             // 参数一变就更新（Refresh_WaveInfo 内部按字符串比较，没变化不会重画）
@@ -686,12 +686,19 @@ void TriggerVoltage_Set(int8_t offset) {
 
 /**
  * @brief  软件触发微调（在硬件触发基础上优化触发位置）
- * @param  buffer: 显示缓冲区指针
+ * @param  buffer: 显示缓冲区指针（长度必须是 len，含触发点）
+ * @param  len:    显示缓冲区实际长度（DSO_ShowBuffer_Deep）
  * @param  edge_type: 触发边沿类型
  * @retval 最优偏移量
+ * @note   搜索下标 i 会访问 buffer[i-1] 与 buffer[i+1]，所以合法区间是 [1, len-2]。
+ *         旧实现把上界写死成 599（假设缓冲区正好 600 点），但实际是 601 点；
+ *         一旦有人按"600 点"理解去调整 DSO_ShowBuffer_Deep，这里就会越界 1 字节。
+ *         现在上界由 len 推导，缓冲区长度变化后不需要再改这里（P0-15）。
  */
-static int16_t Software_Trigger_FineTune(const uint8_t* buffer, EdgeType_e edge_type) {
-    const int16_t center = 300;          // 理想触发位置
+static int16_t Software_Trigger_FineTune(const uint8_t* buffer, uint16_t len, EdgeType_e edge_type) {
+    if ((buffer == NULL) || (len < 3U)) { return 0; }
+
+    const int16_t center = 300;          // 理想触发位置（触发点在显示缓冲第 300 点）
     const int16_t search_range = 125;    // 搜索范围(±)
     const uint8_t edge_threshold = 5;    // 边沿变化阈值
     const uint8_t voltage_window = 5;    // 电压匹配窗口
@@ -701,9 +708,15 @@ static int16_t Software_Trigger_FineTune(const uint8_t* buffer, EdgeType_e edge_
     int16_t best_offset = 0;
     int32_t best_score = -1;
 
+    // 可用的最大下标：还要能读 buffer[i+1]
+    const int16_t last = (int16_t) (len - 2U);
+    int16_t i_begin = (int16_t) (center - search_range);
+    int16_t i_end   = (int16_t) (center + search_range);
+    if (i_begin < 1)    { i_begin = 1; }
+    if (i_end > last)   { i_end = last; }
+
     // 遍历搜索范围内的所有点
-    for (int16_t i = center - search_range; i <= center + search_range; i++) {
-        if (i < 1 || i > 599) continue; // 超出缓冲区范围则跳过
+    for (int16_t i = i_begin; i <= i_end; i++) {
 
         // 计算相邻点的电压变化
         uint8_t pos1 = buffer[i-1];

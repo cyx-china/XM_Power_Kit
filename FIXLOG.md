@@ -11,6 +11,7 @@
 |---|---|---|---|---|
 | P0-01 | ADC 时钟使能顺序错误 + 重配前未复位句柄（DPS / DMM / DSO 三处） | DPS / DMM / DSO / Core | 已修复·已上板验证（DPS 入页配置正确） | 2026-11-30 ~ 12-01 |
 | P0-16 | AWG 波形库负向钳位是死代码 | AWG / Algorithm | 已修复·上板对照（本平台无可观测差异，属 UB/告警清理） | 2026-12-01 |
+| P0-15 | DSO 软件触发微调的循环上界是魔法数字 | DSO | 已修复·已上板自检（边界统计） | 2026-12-01 |
 
 ---
 
@@ -288,3 +289,87 @@ static uint16_t wave_clamp_dac(float val) {
 - text 173820（含自检的旧版）→ **173312**（干净修复版，比 P0-01 后的 173600 少 288 B，因为 12 处内联钳位收敛成一个函数）
 - 自检代码（`WAVE_SELFTEST`/`g_wave_test`/`WaveGen_SelfTest` 与 `InitTask` 里的调用）已全部删除
 - 未做：负向偏置/超幅的真实示波器波形观察（需要按键进 AWG 界面，本次无法操作）
+
+---
+
+## P0-15 DSO 软件触发微调的循环上界是魔法数字
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-15
+- **状态**：代码已修复，**已上板自检（边界统计全部符合预期）**
+- **涉及文件**：`UserCode/Task/APP/DsoTask/DsoCoreTask.c`（唯一改动文件）
+
+### 1. 问题（ROADMAP 原文的判断需要更正）
+
+ROADMAP 写的是：`DsoCoreTask.c` 的 `Software_Trigger_FineTune()` 循环 `for (i = center - 125; i <= center + 125; i++)` 里访问 `buffer[i+1]`，上界 599 会让 `i=599` 读到 `buffer[600]`，而缓冲区只有 600 点 → 越界 1 字节。
+
+**核对后：越界不成立。** `UserCode/Task/APP/DsoTask/DsoCoreTask.h:11` 定义 `#define DSO_ShowBuffer_Deep 601`，`DSO_SAMPLE_SHOW_BUFFER[601]` 的合法下标是 0..600；`i = 599` 读 `buffer[600]` 在界内。
+
+真正的缺陷是**上界 599 是硬编码的魔法数字**，它默认了"缓冲区正好 600 点"这个错误前提：
+
+- 缓冲区实际 601 点，`center = 300` 是触发点，前后各 300 点；
+- 谁要是按注释/"600 点"去把 `DSO_ShowBuffer_Deep` 调小一档，`i` 的上界不会跟着变，立刻变成真实的越界；
+- 而且这种越界读只会读到一个无意义的 RAM 字节，不报错、不崩溃，属于最难查的一类。
+
+### 2. 改动
+
+把"区间"交给调用者传入，函数内部只按 `len` 推导合法区间：
+
+```c
+static int16_t Software_Trigger_FineTune(const uint8_t* buffer, uint16_t len, EdgeType_e edge_type) {
+    if ((buffer == NULL) || (len < 3U)) { return 0; }
+
+    // 可用的最大下标：还要能读 buffer[i+1]
+    const int16_t last = (int16_t) (len - 2U);
+    int16_t i_begin = (int16_t) (center - search_range);
+    int16_t i_end   = (int16_t) (center + search_range);
+    if (i_begin < 1)    { i_begin = 1; }
+    if (i_end > last)   { i_end = last; }
+
+    for (int16_t i = i_begin; i <= i_end; i++) {
+        uint8_t pos1 = buffer[i-1];
+        uint8_t pos2 = buffer[i+1];
+        ...
+    }
+}
+```
+
+- 函数签名新增 `uint16_t len`，原型与定义同步，唯一调用点 `Start_DsoCoreTask()` 传 `DSO_ShowBuffer_Deep`；
+- 删掉 `if (i < 1 || i > 599) continue;`（这条正是魔法数字的来源）；
+- 增加 `buffer == NULL || len < 3` 的入口守卫——`len` 太小的时候 `last` 会变成负数，`i_begin > i_end` 使循环自然不执行，返回值是 0（无微调），不是野值；
+- `center = 300` 保留，但注释写明它对应 `DSO_BuildShowBuffer()` 的"触发点在显示缓冲第 300 点"约定。
+
+### 3. 上板验证（自动化偏移统计）
+
+因为板上没有可用的实体按键（无法进 DSO 界面看波形），改用"把边界统计打印到 RAM、再用 OpenOCD 读回"的方式证明循环实际走过的下标区间：
+
+1. 临时把 `search_range` 从 125 改成 **300**（比正常值大一倍多，专门把 `i` 推到区间边缘）；
+2. 在循环体里记录 `min_i / max_i / 命中次数`；
+3. 在 `InitTask.c` 的 `Sys_Init()` 尾部临时调用 10000 次：
+   - 第一段：`buf[601]`，`len = DSO_ShowBuffer_Deep (601)`；
+   - 第二段：同一块缓冲，故意只传 `len = 302`，验证边界随 `len` 收缩；
+4. `arm-none-eabi-nm` 取符号地址 → OpenOCD `mdw/mdh` 读回。
+
+实测结果（`mdw 0x20005340 4` + `mdh 0x200055aa 2`）：
+
+| 段 | 传入 len | 命中次数 | min_i | max_i | 期望 | 结论 |
+|---|---|---|---|---|---|---|
+| 1 | 601 | 5,990,000 (0x005B6670) | 1 | 599 (0x0257) | 10000×599，[1,599] | 一致 |
+| 2 | 302 | 3,000,000 (0x002DC6C0) | 1 | 300 (0x012C) | 10000×300，[1,300] | 一致 |
+
+- 第 1 段：`search_range = 300` 时理论区间是 [-1? , 600]，被夹到 [1, 599]，**max_i 恒为 599，从不出现 600**（`i=600` 会读 `buffer[601]`，那才是真越界）；
+- 第 2 段：只把 `len` 改成 302，`max_i` 自动收缩成 300 —— 证明上界确实由 `len` 决定，而不是某个写死的常量；
+- 两段都是 10000 次循环、次数正好等于 `10000 × (max_i - min_i + 1)`，说明区间首尾都被完整覆盖，没有跳过。
+
+验证完成后临时代码已全部删除：`DsoCoreTask.c` 里的 `FT_SELFTEST` 统计块与 `FT_SelfTest()`、`DsoCoreTask.h` 的 `FT_SELFTEST` 宏、`InitTask.c` 里的调用。删除后重新构建并烧写，串口 `CMD_SYS_INFO` 应答正常（版本串 `STM32F407VE.261120.Rel.0015`）。
+
+### 4. 构建
+
+- text **173312** / data **33540** / bss **72568**，与 P0-16 之后完全相同：本项只改区间计算，没有引入新数据。
+- 编译无新告警（`DsoCoreTask.h:11` 那条 `-Woverflow` 是 P0-15 之前就存在的，见第 5 节）。
+
+### 5. 遗留与观察
+
+- **未做**：进 DSO 界面用肉眼确认触发位置是否对齐。本机无实体按键输入手段，只能证明"下标不越界"，不能证明"波形看起来对"。
+- 构建时 `DsoCoreTask.h:11` 有一条 `-Woverflow` 告警：`unsigned conversion from 'int' to 'EdgeType_e' changes value from '601' to '89'`。这是宏 `DSO_ShowBuffer_Deep 601` 被某个 `EdgeType_e` 形参接收导致的（历史遗留的弱类型写法），与本次改动无关，但会挡住 P2-40 的 `-Werror`，需要单独处理。
+- `center = 300` 仍与 `DSO_BuildShowBuffer()` 的"触发点在第 300 点"约定耦合：如果以后改前触发深度（`DSO_PreTrigger_Deep`），这里必须同步，否则微调会围着一个错的中心搜索。
+
