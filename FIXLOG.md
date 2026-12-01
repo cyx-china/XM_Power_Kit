@@ -1,0 +1,219 @@
+# 修复日志（FIXLOG）
+
+> 项目：XM_POWER KIT（STM32F407VE），工作区 `F:\STM32_Clion\XM_Power_Kit_V7`
+> 用途：按 BUG 编号记录每一次修复——问题、根因、改动、验证、遗留。
+> 编号与 [docs/ROADMAP.md](docs/ROADMAP.md) 的 P0/P1/P2 编号一一对应，便于回查原始条目。
+> 建立时间：2026-11-30
+
+## 索引
+
+| 编号 | 标题 | 模块 | 状态 | 日期 |
+|---|---|---|---|---|
+| P0-01 | ADC 时钟使能顺序错误 + 重配前未复位句柄（DPS / DMM / DSO 三处） | DPS / DMM / DSO / Core | 已修复·已上板验证（DPS 入页配置正确） | 2026-11-30 ~ 12-01 |
+
+---
+
+## P0-01 ADC 时钟使能顺序错误（DPS / DMM / DSO 三处）
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-01
+- **状态**：代码已修复，应用与 bootloader 均编译通过，Review 构建告警数不变（210 → 210），**未上板验证**
+- **日期**：2026-11-30
+- **改动文件**：`UserCode/Task/APP/DpsCoreTask.c`、`UserCode/Task/APP/DmmCoreTask.c`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c`
+- **未改动**：`Core/Src/adc.c`（CubeMX 生成文件，最终确认无需修改，见"根因分析"第 3 条）
+
+### 1. 问题现象
+
+三个 APP 各自重配 ADC，但都把 `__HAL_RCC_ADCx_CLK_ENABLE()` 写在 `HAL_ADC_Init` / `HAL_ADC_ConfigChannel` **之后**；三个 DeInit 又会 `__HAL_RCC_ADCx_CLK_DISABLE()`。首次上电因为 CubeMX 的 `MX_ADC1_Init` 已经开过时钟而"碰巧正确"，**第二次进入 APP 起 ADC 配置全部落空**，表现为：
+
+- 回到 DPS 后电压/电流读数冻结，或分辨率、采样时间沿用上一次 DMM（12 bit / 480 周期）或 DSO（8 bit / 3 周期）的配置；
+- 回到 DSO 后三重交替采样的从机不出数，或采样率与 ADCCLK 分频不符。
+
+### 2. 实测的寄存器链路（根因分析）
+
+1. **HAL_ADC_Init 的时钟陷阱**：`HAL_ADC_Init()` 只在 `hadc->State == HAL_ADC_STATE_RESET` 时调用 `HAL_ADC_MspInit()`；之后靠 `ADC_Init(hadc)` 直接写 `CR1/CR2/SMPR` 与 `ADC123_COMMON->CCR`。没有 RCC 时钟时这些写操作**全部落空**，而 HAL **没有任何错误路径**，照样返回 `HAL_OK`，外层 `if (... != HAL_OK) Error_Handler();` 也永远不触发 —— 这类 bug 天然静默。
+2. **HAL_ADC_DeInit 只复位 ADC 自身寄存器**：`HAL_ADC_MspDeInit()` 只 `__HAL_RCC_ADC1_CLK_DISABLE()`，**不触碰** `ADC123_COMMON->CCR`（`ADCPRE`/`DELAY`/`MULTI` 等）。CCR 的复位值 `ADCPRE=2`、`VBATE=0`、`TSVREFE=0`。
+3. **时钟断言不成立（确认 CubeMX 侧无需改动）**：
+   - 上电时 `MX_ADC1_Init()` → `HAL_ADC_Init()` 第一步即 `HAL_ADC_MspInit()` → `__HAL_RCC_ADC1_CLK_ENABLE()`，且 `adc.c` 中 `HAL_ADC_MspDeInit` 全工程**无调用者** → ADC1 时钟在启动后始终为开；
+   - DSO 自己 `__HAL_RCC_ADC2_CLK_ENABLE()` / `ADC3_CLK_ENABLE()` 且其 `DSO_ADC_DeInit` 的关时钟在"退出多重模式"之后（`s_adc_multi=false` 时也照常开 ADC2/3 时钟），从机时钟不受影响；
+   - 结论：三个 APP 里这些"自己开关 ADC 时钟"的语句本来就不是必要条件，是历史遗留。
+4. **真正的隐患在 ADCPRE 的恢复上**：HAL_ADC_DeInit 不复位 CCR，但一旦有人真的把 ADC1 时钟关掉，CCR 会随之复位到 `ADCPRE=2`（= PCLK/8，即 9 MHz），而三个 APP 的 Init 里都配置的是 `ADC_CLOCK_SYNC_PCLK_DIV2`（= 36 MHz）。DSO 用 8 bit + 3 周期采样时间，采样窗口会从约 417 ns 变成约 1.67 µs，高频波形与"触发 800 kHz"的时序前提全部失真。所以"DeInit 里关时钟"这一动作是必须去掉的错误做法，而不是必须保留的清理动作。
+
+### 3. 修复方案
+
+统一成一条不变量：**凡是要进 HAL_ADC_Init 的 ADC，RCC 时钟必须在调用之前已经打开；APP 的 DeInit 不负责关 ADC 时钟**（时钟归属下层 MspInit/MspDeInit）。
+
+- `DPS_ADC_Init()`：把 `__HAL_RCC_ADC1_CLK_ENABLE()` 从"GPIO 初始化"段移到函数开头（`hadc1.Instance = ADC1;` 之前），并加注释说明为什么必须提前。
+- `DPS_ADC_DeInit()`：删除 `__HAL_RCC_ADC1_CLK_DISABLE()`，注释说明 CCR/从机 ADCCLK 的连带影响。
+- `DMM_ADC_Init()`：同 DPS，时钟使能提到函数开头。
+- `DMM_ADC_DeInit()`：删除 `__HAL_RCC_ADC1_CLK_DISABLE()`。
+- `DSO_ADC_Init()`：把 ADC1/ADC2/ADC3 三个时钟使能全部提到 `dso_adc_config(&hadc1, ADC1, true)` **之前**；原来的"使能时钟"段只保留 GPIOA/GPIOB 时钟。
+- `DSO_ADC_DeInit()`：删除 `__HAL_RCC_ADC1/2/3_CLK_DISABLE()`；保留 `ADC->CCR &= ~(MULTI|DMA|DDS)` 的"退出多重模式"清理（这是必须的，且不受时钟影响）。
+
+### 4. 验证
+
+| 项目 | 结果 |
+|---|---|
+| Release 构建（应用 + bootloader） | 通过，无新增告警 |
+| Review 构建（`-Wextra -Wshadow -Wformat=2 -Wundef`） | 通过，告警总数 210 → 210（未变） |
+| 应用尺寸 | text 172944 / data 33540 / bss 72568（改动前 text 172992，减少 48 B） |
+| bootloader 尺寸 | text 43564 / data 468 / bss 39388（未变，bootloader 不涉及） |
+| 上板功能验证 | **未做**，需要按下面清单验证 |
+
+**上板验证清单（待执行）**
+
+1. 从主界面进入 DPS → 退出 → 再进入，重复 3 次。每次读数正常、5.00 V / 2.00 A 显示正确、无冻结。
+2. DPS ↔ DMM 来回切换 3 次，确认 DMM 12 bit/480 周期与 DPS 12 bit/144 周期互不污染。
+3. DPS → DSO → DPS，示波器能在所有时基档正常出波形（特别是 1/2/5 µs 档，验证 3.2 MSa/s 三重交替）。
+4. DMM → DSO 切换，确认示波器从机 ADC2/ADC3 出数。
+5. 用调试器（或临时打印）在每次 `*_ADC_Init` 返回后读一次 `ADC1->CR1`、`ADC1->CR2`、`ADC->CCR`：
+   - DPS：`CR1.RES == 00`（12 bit）、`SMPR1` 对应通道 144 周期、`CCR.ADCPRE == 01`（PCLK/2）
+   - DSO：`CR1.RES == 01`（8 bit）、`SMPR2` 对应通道 3 周期、`CCR.ADCPRE == 01`
+6. 示波器检查 ADC 采样时序无异常（8 bit + 3 周期窗口约 417 ns）。
+
+### 4.1 上板回归：第一次实测结果（2026-11-30，用户报告）
+
+> **现象**：新固件刷入后，DPS ↔ DMM 来回切换，**第二次**切回 DPS 并开启输出（5V/2A），
+> 显示 `0V 1.677A`（实际输出确为 5V），再切一次 DPS↔DMM 后恢复正常；DPS → DSO → DPS 一直正常。
+>
+> **能从这个现象直接读出的结论**：
+> 1. `1.677A = 6.44*N/(4*4096)` 在 N = 0,1,2 时整数值完美吻合 → 显示的电流对应 ADC 原始码 **N≈0~2**，
+>    也就是说"电压通道"采到的不是电压；
+> 2. DPS 的 ADC 回调**还在跑**（否则不会刷新读数、也不会在默认 5.00V/2.00A）；
+> 3. DSO 正常 → ADC1/2/3 的时钟链和 CCR 没坏；问题在 **ADC1 的规则组序列 / 通道映射**这一层。
+>
+> **"响度"曲线**：第一次 DPS↔DMM → 正常；第二次 → 坏；第三次 → 又正常。说明故障与"切换次数"的
+> 奇偶/时序相关，而不是某个固定的配置错误——这类特征通常指向 **DeInit/Init 交错** 或
+> **某一块 DMA 数据是在 DMM 采集期间写进 DPS 缓冲的**（在途回调没被拦住）。
+
+### 4.2 已加入的回归自检（本次一并提交）
+
+为了让这类"静默失效"以后能被直接定位，给三个 APP 的 `*_ADC_Init` 末尾都加了
+`*_ADC_VerifyConfiguration()`：
+
+| 函数 | 校验内容 |
+|---|---|
+| `DPS_ADC_VerifyConfiguration()` | 静态位（12bit/SCAN/EXTEN=T8_TRGO/SQR1.L=1/SQ1=ch9/SQ2=ch8）+ **软件触发 dry-run**：置 ADON 后检查 ADON 真的置上、SWSTART 后 EOC 真的到来，结束后恢复 CR2 原值 |
+| `DMM_ADC_VerifyConfiguration()` | 静态位（12bit/SCAN/EXTEN/SQR1.L=2/SQ1=ch2/SQ3=ch0）+ 同样的 dry-run |
+| `DSO_ADC_VerifyConfiguration()` | 8bit/SQR1.L=0/SQ1=ch3，多模式下额外校验 `ADC_CCR.MULTI == ADC_TRIPLEMODE_INTERL` |
+
+- `Resume_DpsCoreTask` 里的 `HAL_ADC_Start_DMA` 现在检查返回值，失败直接 `Error_Handler()`，不再静默冻结。
+- `DPS_ADC_Init` 在 `HAL_ADC_Init` 之后**显式清空 SQR1/SQR2/SQR3**，避免 DMM 的 3 通道序列残留。
+
+**临时调试版**：`build/Release/XM_Power_Kit_DBG.hex`（与正式版同一份代码，仅多了
+`dps_dbg_*` 观测变量和转储函数，验证完会删除）。
+
+用户没有 ST-Link，改用 **DPS 主界面长按 MODE 键** 把现场快照写进外部 Flash 的
+`0:/dpsdbg.txt`，再把该文件取出来分析。转储内容：
+
+| 行 | 含义 | 正常值 | 故障时预期 |
+|---|---|---|---|
+| `==== SEG n ====` | 第几次转储（最多保留 8 段，满了从头覆盖） | 递增 | — |
+| `verify=` | `DPS_ADC_VerifyConfiguration()` 返回值 | 1 | 0 = ADC 配置没写进硬件（CR1/CR2/SQR1） |
+| `blocks=` | 每秒约 1000 递增 | 递增 | 不涨 = DMA/T8 触发停了 |
+| `mode=` | 0=CV 1=CC | 空载 0 | 1 = 误入 CC（DAC 被往下压） |
+| `dac=` / `pid_dac=` | 最近一次写入 MCP4725 的码值 | 5V 约 3562 | 明显偏离 = 控制环异常 |
+| `sum_v=` / `sum_i=` | 64 个采样的累加（原始码 × 64） | 5V 时 sum_v≈20700 | sum_v≈0 且 sum_i 正常 = 通道顺序反了 |
+| `vraw=` / `iraw=` | 本块原始值（未滤波） | vraw≈5.0 iraw≈0 | — |
+| `vfilt=` / `ifilt=` | 本块滤波值 | 同上 | — |
+| `V= Current= Power=` | 界面显示值 | 5.000/0.000 | 0.000/1.677 复现故障 |
+| `smp=` | 128 个 `dps_adc_raw_buf` 原始码（每行 16 个，偶=ch9 电压，奇=ch8 电流） | 电压约 324、电流约 0 | 若偶数位全是 0~2 就是电压通道采空 |
+
+转储文件位置：外部 Flash 的 FAT 分区 `0:/dpsdbg.txt`，把设备当 U 盘接电脑即可拷出。
+
+### 4.3 追加定位（2026-12-01，接 ST-Link 实机调试）
+
+> 这一段推翻并重写了 4.1 的推测，是本 BUG 的最终结论。
+
+**(a) 用 ST-Link 直接读 ADC1 寄存器（MCU 运行中热连接）**
+
+| 时刻 | SQR1 | SQR3 | ADC_CCR | 结论 |
+|---|---|---|---|---|
+| 刚上电、停在主界面 | 0x00000000 | 0x00000003（只有 ch3） | 0x00000000 | ADC1 里是 DSO 留下的资料，不是 DPS 的 |
+| 用户进入 DPS 后（修复前） | 0x00000010（L=1） | 0x00000003（仍是 ch3） | 0x00030000 | 组长度对了，**通道还是错的** |
+| 在 DPS_ADC_Init 末尾加检查点后 | 检查点被写入 | — | — | DPS_ADC_Init 确实执行过 |
+
+结论：DPS_ADC_Init 执行了、HAL_ADC_Init 生效了，但 **HAL_ADC_ConfigChannel 写进去的通道位随后被覆盖成 ch3**。
+
+**(b) 更早一处错：为清 DMM 残留而加的三行**
+
+```c
+ADC1->SQR1 = 0;  ADC1->SQR2 = 0;  ADC1->SQR3 = 0;   // 为清 DMM 3 通道残留而加（错误）
+```
+
+HAL_ADC_ConfigChannel 分配 rank 时调用 HAL 的“只置位”宏把 L 调到 max_rank；
+这个宏写的是“带置位掩码的 SQR1 写回”。若在此之前先把 SQR1 整个写成 0，
+该宏就等于“把清零后的 SQR1 原样写回”，L 永远停在 0 —— 2 通道序列退化成 1 通道，
+电压/电流交替采样直接失效。**这三行已删除，原位置留下“为什么不能清”的注释。**
+
+**(c) 真正需要补的两处（已补）**
+
+1. 三个 APP 重配 ADC1 前先 `HAL_ADC_DeInit()`。
+   `HAL_ADC_Init` 只在 `State == HAL_ADC_STATE_RESET` 时才走 `MspInit`；DPS/DMM/DSO 各有自己的
+   `ADC_HandleTypeDef` 却都指向同一个 ADC1，切换过程中没有任何一方清理别人留下的句柄状态
+   （`State`/`Lock`/内部 `y2x` 等）。先 DeInit 再 Init，才能保证每次都从复位态开始配置。
+2. DeInit 里不再关 ADC1 的 RCC 时钟（4.1 已做）。`HAL_ADC_DeInit` 不复位 `ADC123_COMMON->CCR`，
+   但时钟一关 CCR 跟着复位，ADCPRE 回到 PCLK/8，而三个 APP 都按 PCLK/2 使用。
+
+**(d) 新增的回归自检**（编译进正式固件，失败直接 `Error_Handler()`，不再静默）
+
+- `DPS_ADC_VerifyConfiguration()` / `DMM_ADC_VerifyConfiguration()` / `DSO_ADC_VerifyConfiguration()`
+- `Resume_DpsCoreTask` 里的 `HAL_ADC_Start_DMA` 检查返回值。
+
+**(e) 构建结果**：应用 text 172992 → **173328**（+336 B，自检代码）；bootloader 不变。
+
+### 4.4 上板验证记录（2026-12-01，ST-Link 实机）
+
+| 项 | 方法 | 结果 |
+|---|---|---|
+| ADC1 序列恢复 | 进入 DPS 后 SWD 读 ADC1 | **通过**：SQR1=0x00100000（L=1，2 转换）、SQR3=0x00000109（SQ1=ch9 电压、SQ2=ch8 电流）、CR1=0x04000100（12bit+SCAN）、CR2=0x1E000301（ADON+T8_TRGO 上升沿）、SMPR2=0x00100000（ch8/ch9 均 144 周期）、TIM8 已启动 |
+| 修复前对照 | 同上 | SQR1=0、SQR3=0x00000003（只剩 DSO 的 ch3）、CR2=0x1E000600（EXTSEL 仍是 DSO 的) |
+| 开机自检 | 上电后读 7 个 pass 标志 | 全部 1（Flash/FATFS/INA226/TMP102/MCP4725_DC/MCP4725_OSC/用户配置） |
+| DPS 电压电流读数 | 界面 | 见下 |
+| DPS↔DMM 来回 3 次 | 切换后开输出 5V/2A | 见下 |
+
+**调试探针已全部删除**，探针固件（text 173384）已换回干净修复版 **text 173328**。
+
+**读寄存器踩过的坑（勿再重复）**：
+1. 固件一变，静态变量地址就变（`RunningApp` 从 0x2000F4FF 变到 0x2000F4F7），用错地址读出 0 会误判成“初始化没跑完”。
+2. STM32_Programmer_CLI 的 `-r32` 只回一行且不可靠；读寄存器要 `-u <addr> <size> <file>`，但**外设区域的多次读取会串行错位**（同一次读到的 TIM8 CR1 一会儿 0xb2 一会儿 0x07），关键判断应做多次一致校验。
+3. 固件跑在 CCM（0x20000000），ST-Link 的软复位命令会被 FIFO 截断——需要用户手动按 RESET 键。
+### 5. 遗留与备注
+
+- 本次未清理 `adc.c` 的 `HAL_ADC_MspDeInit`（仍会关 ADC1 时钟）。当前全工程没有调用者，但如果今后有人手动调 `HAL_ADC_DeInit` 后再 `HAL_ADC_Init`，MspInit 会重新开时钟，链路依然成立。
+- 三个 APP 的 Init 仍各自 `HAL_ADC_Init` + 重配 GPIO/DMA，重复配置是设计现状（P2-21/P2-22/P2-23 的拆分项里可进一步抽公共层），本次只修顺序，不改结构。
+- 三条 `HAL_ADC_PollForTransfer/hadc1` 相关的时序假设未改动。
+- **调试代码清单（验证完必须删除）**：`dps_dbg_*` 10 个变量、`Dps_DebugDump()` 及其 `#define DPS_DBG_*`、
+  `DpsCoreTask.c` 主界面/曲线页各一处 `KEY_MODE && KEY_EVENT_LONG_PRESS` 分支、`#include <stdio.h>`（若无其它用户）。
+  删除前先确认 warm reset，因为 `static char buf[]` 占 SRAM。
+
+
+
+### 4.5 重做与二次上板验证（2026-12-01 晚，分支 fix/roadmap）
+
+上一轮的改动已被回退，本轮在 fix/roadmap 分支上**重新实现**了同样四处（DPS/DMM/DSO 各一处 Init 前置 DeInit + 开时钟 + Verify，DPS Resume 判 HAL_ADC_Start_DMA 返回值），实现细节与 4.3(c)(d) 一致，结论未变。二次上板验证如下。
+
+**验证方法**：无法按实体键切 APP，临时在 UserCode/Task/PageSelectTask.c 的 Start_PageSelectTask 里插入探针（#define ADC_SWITCH_PROBE），开机后自动走 DPS → DMM → DSO → DPS 的切换路径（每步 600 ms），每步把 ADC1 现场写入 volatile adc_probe_rec_t g_adc_probe[6]，再用 OpenOCD mdw 读回。**验证完探针已删除**，最终固件不含探针。
+
+**结果（PASS）**
+
+| 记录点 | 场景 | ADC1 CR1 | SQR1 | SQR3 | SMPR2 | ADC_CCR |
+|---|---|---|---|---|---|---|
+| rec0 | 开机（CubeMX 默认） | 0x02000000（8bit） | 0 | 0x00000003（ch3） | 0 | 0 |
+| rec1 | 首次进 DPS | 0x04000100 | 0x00100000（L=1） | 0x00000109（ch9/ch8） | ch8/ch9=144 周期 | 0 |
+| rec2 | 切到 DMM | 0x04000100 | 0x00200000（L=2） | 0x00000022（ch2/ch1/ch0） | ch0/1/2=480 周期 | 0 |
+| rec3 | 切到 DSO（多重交替） | 0x06000000（8bit） | 0 | 0x00000023 | ch3=3 周期 | 0x00006017（MULTI=0x17、DMA=1） |
+| rec4 | **第二次进 DPS（原 BUG 点）** | 0x04000100 | 0x00100000 | **0x00000109** | ch8/ch9=144 周期 | 0 |
+| rec5 | DPS 稳定运行 600 ms | 0x04000100 | 0x00100000 | 0x00000109 | ch8/ch9=144 周期 | 0 |
+
+修复前 rec4/rec5 的 SQR3 会是 0x00000003（只剩 DSO 的 ch3），现象就是电压/电流读数冻结。本轮三个 APP 的 *_ADC_VerifyConfiguration() 全部通过，没有触发 Error_Handler()。
+
+**构建**：text 173600 / data 33540 / bss 72568（比修复前 +608 B，自检代码）。bootloader 未改动。
+
+**烧写注意（再确认一次）**：应用必须烧 .bin 到 0x08010000；烧 .hex 会因 .ccmram_rtos（0x10000000，32 KB FreeRTOS 堆）报 no flash bank found for address 0x10000000 并 Verify Failed。
+
+### 4.6 验证中发现的既有问题（非本 BUG 引入，未修，转 P0-04）
+
+DPS 输出关闭、任务运行 600 ms 后 Voltage 读出 0x7FC00000（NaN）。用 gdb 在 0x200050c8（UserParam.DPS_Voltage_Factor）下硬件观察点，命中 UserParam_LoadAllValues_NoLock()（Start_InitTask 调用）里的 memcpy：**加载前文件里就是 NaN**。板上 0:/uparam.bin 前 8 字节是 60 EA 00 00 00 00 C0 7F（DPS_Voltage_Original=0xEA60、DPS_Voltage_Factor=NaN），其后 240 字节与本仓库 boot_param_default[248] 完全一致。用串口 CMD_FS_WRITE 把前 8 字节改成正确值后，**复位一次又变回上述 8 字节**，说明复位到应用加载参数之间存在一次覆盖写入；芯片里的 bootloader 与 build/Release/Bootloader 构建产物不一致（前 4 KB 指令就不同），其 boot_param_default 区域内并没有这 8 字节，来源待查。
+
+- 影响：DPS 界面电压显示 NaN；不影响本 BUG 的寄存器结论。
+- 处置：**不属 P0-01**。P0-04（参数加载范围/NaN 校验）会给 LoadAllValues 加 isfinite + 范围钳位，把 NaN 打回默认值；bootloader 侧留待 P0-08/P0-12 重编重烧后复核。

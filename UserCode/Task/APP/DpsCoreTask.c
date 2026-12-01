@@ -1401,6 +1401,32 @@ void quick_menu_handler(KeyEventMsg_t msg) {
 // ========================================
 
 /**
+ * @brief  回读 ADC1 寄存器，确认 DPS 的配置真的写进了硬件
+ * @note   写 CR1/CR2/SMPR/SQR 时如果 ADC 时钟没开，这些写会静默落空，
+ *         HAL 仍然返回 HAL_OK —— 现象是读数冻结、或者沿用上一个 APP 的分辨率/通道号。
+ *         这里只查有判别力的位，配置不对直接进 Error_Handler，不再静默。
+ */
+static void DPS_ADC_VerifyConfiguration(void) {
+    bool ok = true;
+
+    ok &= ((ADC1->CR1 & ADC_CR1_RES) == 0U);                                  // 12 位
+    ok &= ((ADC1->CR1 & ADC_CR1_SCAN) == ADC_CR1_SCAN);                       // 扫描模式（两通道）
+    ok &= (((ADC1->SQR1 & ADC_SQR1_L_Msk) >> ADC_SQR1_L_Pos) == 1U);          // 序列长度 = 2
+    ok &= ((ADC1->SQR3 & ADC_SQR3_SQ1_Msk) == 9U);                            // 第 1 个：ch9 电压
+    ok &= (((ADC1->SQR3 & ADC_SQR3_SQ2_Msk) >> ADC_SQR3_SQ2_Pos) == 8U);      // 第 2 个：ch8 电流
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP9_Msk) >> ADC_SMPR2_SMP9_Pos) == 6U); // ch9 144 周期
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP8_Msk) >> ADC_SMPR2_SMP8_Pos) == 6U); // ch8 144 周期
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTSEL) == ADC_EXTERNALTRIGCONV_T8_TRGO);     // 触发源 TIM8_TRGO
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTEN) == ADC_EXTERNALTRIGCONVEDGE_RISING);   // 上升沿
+    ok &= ((ADC->CCR & ADC_CCR_ADCPRE) == 0U);                                // ADCCLK = PCLK/2 = 36MHz
+    ok &= ((ADC->CCR & ADC_CCR_MULTI) == 0U);                                 // 独立模式，不能残留多重模式
+
+    if (!ok) {
+        Error_Handler();
+    }
+}
+
+/**
  * @brief  DPS系统ADC初始化函数
  * @note   配置ADC1采集通道9/8（对应GPIOB0/GPIOB1），用于电压/电流模拟量采集
  *         - 触发源：定时器8 TRGO事件上升沿
@@ -1411,6 +1437,14 @@ void quick_menu_handler(KeyEventMsg_t msg) {
 void DPS_ADC_Init(void) {
     ADC_ChannelConfTypeDef sConfig = {0};           // ADC通道配置结构体初始化
     GPIO_InitTypeDef GPIO_InitStruct = {0};         // GPIO配置结构体初始化
+
+    // -------------------------- 句柄复位与时钟（顺序不能动） --------------------------
+    // 三个 APP 共用同一个 ADC1，句柄里的 State/Lock/SQR 会互相残留；
+    // HAL_ADC_Init 只有 State==RESET 才会走 MspInit，所以重配前必须先 DeInit。
+    HAL_ADC_DeInit(&hadc1);
+    // 时钟必须在 HAL_ADC_Init 之前打开：没有 RCC 时钟时 CR1/CR2/SMPR/CCR 的写入
+    // 会静默落空，而 HAL 仍然返回 HAL_OK —— 配置“看起来成功”，硬件里什么都没写进去。
+    __HAL_RCC_ADC1_CLK_ENABLE();
 
     // -------------------------- ADC1 基础配置 --------------------------
     hadc1.Instance = ADC1;                                              // 选择ADC1外设
@@ -1448,7 +1482,7 @@ void DPS_ADC_Init(void) {
     }
 
     // -------------------------- GPIO 初始化 --------------------------
-    __HAL_RCC_ADC1_CLK_ENABLE();                                // 使能ADC1时钟
+    // ADC1 时钟已在函数开头打开（必须在 HAL_ADC_Init 之前），这里只开 GPIO
     __HAL_RCC_GPIOB_CLK_ENABLE();                               // 使能GPIOB时钟（ADC通道对应引脚）
     GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_1;              // ADC通道8/9对应引脚
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;                    // 模拟输入模式
@@ -1471,6 +1505,8 @@ void DPS_ADC_Init(void) {
     }
 
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);   // 关联ADC1和DMA句柄，使ADC触发DMA传输
+
+    DPS_ADC_VerifyConfiguration();                  // 回读寄存器，确认配置真的落进了硬件
 }
 
 /**
@@ -1485,7 +1521,8 @@ void DPS_ADC_DeInit(void) {
     HAL_DMA_PollForTransfer(&hdma_adc1, HAL_DMA_FULL_TRANSFER, 100);
 
     HAL_ADC_DeInit(&hadc1);                                     // ADC外设反初始化
-    __HAL_RCC_ADC1_CLK_DISABLE();                               // 关闭ADC1时钟
+    // 这里不能关 ADC1 时钟：ADC1 是三个 APP 共用的，时钟归属 CubeMX 的 MspInit/MspDeInit。
+    // APP 层关时钟会让下一个 APP 在“开时钟之前”写进去的配置落空（见本文件 Init 开头）。
     HAL_GPIO_DeInit(GPIOB, GPIO_PIN_0 | GPIO_PIN_1);    // 释放ADC对应GPIO引脚
     HAL_DMA_DeInit(&hdma_adc1);                                 // DMA反初始化
 }
@@ -1571,7 +1608,14 @@ void Resume_DpsCoreTask(void) {
     // 注册ADC转换完成回调函数，用于处理采集数据
     HAL_ADC_RegisterCallback(&hadc1, HAL_ADC_CONVERSION_COMPLETE_CB_ID, CB_DPS_ADC_ConvCpltCallback);
     // 启动ADC DMA采集（缓冲区长度128，环形模式）
-    HAL_ADC_Start_DMA(&hadc1, (uint32_t *) dps_adc_raw_buf, 128);
+    // 返回值必须检查：HAL_ADC_Start_DMA 失败时什么都不做，界面会定格在上一帧（或稳定读出 0V）。
+    if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *) dps_adc_raw_buf, 128) != HAL_OK) {
+        (void)HAL_ADC_Stop_DMA(&hadc1);                  // 先停干净再重试（流可能还挂在 BUSY）
+        __HAL_ADC_CLEAR_FLAG(&hadc1, ADC_FLAG_EOC | ADC_FLAG_OVR);
+        if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *) dps_adc_raw_buf, 128) != HAL_OK) {
+            Error_Handler();                             // 两次都起不来：进错误处理，不静默运行
+        }
+    }
 
     AdcTim_OFF();
     __HAL_TIM_SET_PRESCALER(&htim8, 0);   // 设定更新频率64Khz

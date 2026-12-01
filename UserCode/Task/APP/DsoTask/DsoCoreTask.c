@@ -1204,6 +1204,37 @@ static void dso_adc_config(ADC_HandleTypeDef *h, ADC_TypeDef *inst, bool is_mast
 
 /* ============================ 硬件初始化/反初始化函数 ============================ */
 /**
+ * @brief  回读 ADC1/2/3 寄存器，确认 DSO 的配置真的写进了硬件
+ * @note   8 位分辨率、单通道、3 周期采样时间这三项一旦落空，
+ *         波形会“看起来正常但幅度/带宽全错”，所以必须回读确认。
+ */
+static void DSO_ADC_VerifyConfiguration(void) {
+    bool ok = true;
+
+    // ---- 主机 ADC1 ----
+    ok &= ((ADC1->CR1 & ADC_CR1_RES) == ADC_RESOLUTION_8B);                     // 8 位
+    ok &= (((ADC1->SQR1 & ADC_SQR1_L_Msk) >> ADC_SQR1_L_Pos) == 0U);            // 单通道
+    ok &= ((ADC1->SQR3 & ADC_SQR3_SQ1_Msk) == 3U);                              // ch3 (PA3)
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP3_Msk) >> ADC_SMPR2_SMP3_Pos) == 0U);   // 3 周期 ≈ 417ns
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTSEL) == ADC_EXTERNALTRIGCONV_T8_TRGO);       // TIM8_TRGO
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTEN) == ADC_EXTERNALTRIGCONVEDGE_RISING);     // 上升沿
+    ok &= ((ADC->CCR & ADC_CCR_ADCPRE) == 0U);                                  // ADCCLK = PCLK/2 = 36MHz
+
+    if (s_adc_multi) {
+        ok &= ((ADC->CCR & ADC_CCR_MULTI) == ADC_TRIPLEMODE_INTERL);            // 三重交替
+        ok &= ((ADC->CCR & ADC_CCR_DMA) == ADC_DMAACCESSMODE_1);                // DMA 模式 1
+        ok &= ((ADC2->SQR3 & ADC_SQR3_SQ1_Msk) == 3U);                          // 从机也在 ch3
+        ok &= ((ADC3->SQR3 & ADC_SQR3_SQ1_Msk) == 3U);
+    } else {
+        ok &= ((ADC->CCR & ADC_CCR_MULTI) == 0U);                               // 校准：独立模式
+    }
+
+    if (!ok) {
+        Error_Handler();
+    }
+}
+
+/**
  * @brief  初始化DSO的ADC采集相关硬件
  * @note   配置ADC、GPIO、DMA，设置ADC触发源为TIM8 TRGO
  * @retval None
@@ -1211,10 +1242,19 @@ static void dso_adc_config(ADC_HandleTypeDef *h, ADC_TypeDef *inst, bool is_mast
 void DSO_ADC_Init(void) {
     GPIO_InitTypeDef GPIO_InitStruct = {0};
 
-    /* ---------- 三重交替采样：ADC1(主机) + ADC2/ADC3(从机) ---------- */
-    dso_adc_config(&hadc1, ADC1, true);
+    /* ---------- 句柄复位与时钟（顺序不能动） ---------- */
+    // 三个 APP 共用 ADC1：上一个 APP 的句柄状态（State/Lock/SQR）必须先清掉，
+    // HAL_ADC_Init 只有 State==RESET 才会走 MspInit。从机句柄第一次调用时 Instance 还是空，不能硬 DeInit。
+    if (s_dso_hadc2.Instance != NULL) { HAL_ADC_DeInit(&s_dso_hadc2); }
+    if (s_dso_hadc3.Instance != NULL) { HAL_ADC_DeInit(&s_dso_hadc3); }
+    HAL_ADC_DeInit(&hadc1);
+    // 时钟必须在 HAL_ADC_Init 之前打开：否则 CR1/CR2/SMPR/CCR 的写入静默落空，HAL 仍返回 HAL_OK。
+    __HAL_RCC_ADC1_CLK_ENABLE();
     __HAL_RCC_ADC2_CLK_ENABLE();
     __HAL_RCC_ADC3_CLK_ENABLE();
+
+    /* ---------- 三重交替采样：ADC1(主机) + ADC2/ADC3(从机) ---------- */
+    dso_adc_config(&hadc1, ADC1, true);
     if (s_adc_multi) {
         dso_adc_config(&s_dso_hadc2, ADC2, false);
         dso_adc_config(&s_dso_hadc3, ADC3, false);
@@ -1232,8 +1272,7 @@ void DSO_ADC_Init(void) {
         ADC->CCR &= ~(ADC_CCR_MULTI | ADC_CCR_DMA | ADC_CCR_DDS);
     }
 
-    // 使能时钟
-    __HAL_RCC_ADC1_CLK_ENABLE();
+    // 使能时钟（ADC1/2/3 已在函数开头打开，必须在 HAL_ADC_Init 之前）
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
@@ -1264,6 +1303,8 @@ void DSO_ADC_Init(void) {
 
     // 关联ADC和DMA句柄
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);
+
+    DSO_ADC_VerifyConfiguration();                  // 回读寄存器，确认配置真的落进了硬件
 }
 
 /**
@@ -1284,9 +1325,8 @@ void DSO_ADC_DeInit(void) {
 
     // 反初始化ADC、GPIO、DMA
     HAL_ADC_DeInit(&hadc1);
-    __HAL_RCC_ADC1_CLK_DISABLE();
-    __HAL_RCC_ADC2_CLK_DISABLE();
-    __HAL_RCC_ADC3_CLK_DISABLE();
+    // 这里不能关 ADC1/2/3 的时钟：ADC1 是三个 APP 共用的，ADC2/3 也由多模式硬件持有。
+    // 时钟归属 CubeMX 的 MspInit/MspDeInit；APP 层关时钟会让下一个 APP 在开时钟前写的配置落空。
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_3);
     HAL_GPIO_DeInit(GPIOB, GPIO_PIN_0 | GPIO_PIN_1);
     HAL_DMA_DeInit(&hdma_adc1);

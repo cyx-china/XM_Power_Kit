@@ -862,6 +862,33 @@ static void dmm_common_page_handler(KeyEventMsg_t msg) {
 }
 
 /**
+ * @brief  回读 ADC1 寄存器，确认 DMM 的配置真的写进了硬件
+ * @note   三个 APP 共用 ADC1，任何一个把时钟关掉或句柄没复位，配置写就会静默落空。
+ *         这里只查有判别力的位，不对直接进 Error_Handler，不再“看起来在跑”。
+ */
+static void DMM_ADC_VerifyConfiguration(void) {
+    bool ok = true;
+
+    ok &= ((ADC1->CR1 & ADC_CR1_RES) == 0U);                                  // 12 位
+    ok &= ((ADC1->CR1 & ADC_CR1_SCAN) == ADC_CR1_SCAN);                       // 扫描模式（三通道）
+    ok &= (((ADC1->SQR1 & ADC_SQR1_L_Msk) >> ADC_SQR1_L_Pos) == 2U);          // 序列长度 = 3
+    ok &= ((ADC1->SQR3 & ADC_SQR3_SQ1_Msk) == 2U);                            // ch2 电压
+    ok &= (((ADC1->SQR3 & ADC_SQR3_SQ2_Msk) >> ADC_SQR3_SQ2_Pos) == 1U);      // ch1 电流
+    ok &= (((ADC1->SQR3 & ADC_SQR3_SQ3_Msk) >> ADC_SQR3_SQ3_Pos) == 0U);      // ch0 电阻
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP0_Msk) >> ADC_SMPR2_SMP0_Pos) == 7U); // ch0 480 周期
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP1_Msk) >> ADC_SMPR2_SMP1_Pos) == 7U); // ch1 480 周期
+    ok &= (((ADC1->SMPR2 & ADC_SMPR2_SMP2_Msk) >> ADC_SMPR2_SMP2_Pos) == 7U); // ch2 480 周期
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTSEL) == ADC_EXTERNALTRIGCONV_T8_TRGO);     // 触发源 TIM8_TRGO
+    ok &= ((ADC1->CR2 & ADC_CR2_EXTEN) == ADC_EXTERNALTRIGCONVEDGE_RISING);   // 上升沿
+    ok &= ((ADC->CCR & ADC_CCR_ADCPRE) == 0U);                                // ADCCLK = PCLK/2
+    ok &= ((ADC->CCR & ADC_CCR_MULTI) == 0U);                                 // 独立模式
+
+    if (!ok) {
+        Error_Handler();
+    }
+}
+
+/**
  * @brief  万用表ADC初始化函数
  * @note   1. 配置ADC1通道2/1/0（GPIOA2/A1/A0），对应电压/电流/电阻采集
  *         2. 触发源：定时器8 TRGO上升沿
@@ -871,6 +898,13 @@ static void dmm_common_page_handler(KeyEventMsg_t msg) {
 void DMM_ADC_Init(void) {
     ADC_ChannelConfTypeDef sConfig = {0};   // ADC通道配置结构体
     GPIO_InitTypeDef GPIO_InitStruct = {0}; // GPIO配置结构体
+
+    // -------------------------- 句柄复位与时钟（顺序不能动） --------------------------
+    // 三个 APP 共用同一个 ADC1，句柄里的 State/Lock/SQR 会互相残留；
+    // HAL_ADC_Init 只有 State==RESET 才会走 MspInit，所以重配前必须先 DeInit。
+    HAL_ADC_DeInit(&hadc1);
+    // 时钟必须在 HAL_ADC_Init 之前打开，否则 CR1/CR2/SMPR/CCR 的写入静默落空（HAL 仍返回 HAL_OK）。
+    __HAL_RCC_ADC1_CLK_ENABLE();
 
     // -------------------------- ADC1 基础配置 --------------------------
     hadc1.Instance = ADC1;                                              // 选择ADC1
@@ -915,7 +949,7 @@ void DMM_ADC_Init(void) {
     }
 
     // -------------------------- GPIO 初始化 --------------------------
-    __HAL_RCC_ADC1_CLK_ENABLE();                                // 使能ADC1时钟
+    // ADC1 时钟已在函数开头打开（必须在 HAL_ADC_Init 之前），这里只开 GPIO
     __HAL_RCC_GPIOA_CLK_ENABLE();                               // 使能GPIOA时钟
     GPIO_InitStruct.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2; // ADC引脚
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;                    // 模拟输入
@@ -938,6 +972,8 @@ void DMM_ADC_Init(void) {
     }
 
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1); // 关联ADC和DMA句柄
+
+    DMM_ADC_VerifyConfiguration();                // 回读寄存器，确认配置真的落进了硬件
 }
 
 /**
@@ -953,7 +989,8 @@ void DMM_ADC_DeInit(void) {
     HAL_DMA_PollForTransfer(&hdma_adc1, HAL_DMA_FULL_TRANSFER, 100);
 
     HAL_ADC_DeInit(&hadc1);                                     // ADC反初始化
-    __HAL_RCC_ADC1_CLK_DISABLE();                               // 关闭ADC1时钟
+    // ADC1 是三个 APP 共用的，时钟归属 CubeMX 的 MspInit/MspDeInit；
+    // APP 层关时钟会让下一个 APP 在“开时钟之前”写进去的配置落空。
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2); // 释放GPIO
     HAL_DMA_DeInit(&hdma_adc1);                                 // DMA反初始化
 }
