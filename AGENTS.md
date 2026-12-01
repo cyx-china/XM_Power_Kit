@@ -5,11 +5,11 @@
 
 ## 0. 三步上手
 
-1. 读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：目录划分、上电流程、14 个任务、四条数据流主干。
+1. 读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：目录划分、上电流程、15 个任务、四条数据流主干。
 2. 要改某个文件 → 在下表找到它的组件文档 → 读「一、总作用」和「五、约束与陷阱」。
-3. 改之前 grep [docs/_constraints_*.md](docs/)：每个模块一份，425 条带 `文件:行号` 的硬约束。
+3. 改之前 grep [docs/_constraints_*.md](docs/)：每个模块一份，426 条带 `文件:行号` 的硬约束。
 
-按函数名反查定义位置：`docs/INDEX.json` 的 `functions` 字段（760 条 → `文件:行号`，覆盖 `UserCode/` 与 `Bootloader/` 全部函数定义）。
+按函数名反查定义位置：`docs/INDEX.json` 的 `functions` 字段（789 条 → `文件:行号`，覆盖 `UserCode/` 与 `Bootloader/` 全部函数定义）。
 例如 `PID_Calculate` → `PID.c:129`。机器可读的组件清单在 `INDEX.json` 的 `groups` 字段。
 
 ## 1. 先记住这 10 条（违反会出硬件事故 / 静默数据损坏）
@@ -25,7 +25,7 @@
 9. **内部 Flash 只有 512KB，应用区 448KB，实测已用约 201KB；SRAM 128KB，静态占用就 103.6KB，FreeRTOS 堆 32KB 在 CCM。** 加大缓冲前先 `arm-none-eabi-size`，现状见 [docs/_DATA.md](docs/_DATA.md)。
 10. **`osThreadAttr_t.stack_size` 单位是 word（4 字节）**，写成"512"是 2048 字节，不是 512。
 
-## 2. 组件索引（68 个组件文档 + 8 个总览）
+## 2. 组件索引（70 个组件文档 + 6 个总览）
 
 
 ### Bootloader（0x08000000）
@@ -129,6 +129,7 @@
 | SerialLink | [UserCode/Task/SerialLink.md](docs/UserCode/Task/SerialLink.md) | 59 | 10 |
 | SerialProto | [UserCode/Task/SerialProto.md](docs/UserCode/Task/SerialProto.md) | 70 | 4 |
 | UserTask.h | [UserCode/Task/UserTask.h.md](docs/UserCode/Task/UserTask.h.md) | 91 | 5 |
+| 看门狗监控任务 | [UserCode/Task/WdtTask.md](docs/UserCode/Task/WdtTask.md) | 79 | 11 |
 
 ### 工具
 

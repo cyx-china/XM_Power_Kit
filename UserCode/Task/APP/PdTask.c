@@ -25,6 +25,7 @@
 #include "font.h"
 #include "format.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "os_handles.h"
 #include "CH224A.h"
 #include "UserDefineManage.h"
@@ -418,6 +419,7 @@ void Start_PdTask(void *argument) {
     uint8_t loops = 0;
 
     for (;;) {
+        Wdt_Kick(WDT_PD);       // 心跳：PD 轮询带 20ms 超时，天然周期
         if (osMessageQueueGet(KeyEventQueueHandle, &msg, NULL, 20U) == osOK) {
             pd_key_handler(msg);
         }

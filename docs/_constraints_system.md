@@ -58,3 +58,4 @@
 30. **`Screen_ShowFlip` 是反语义**：0 = 发 `0x21` 开反色、1 = `0x20` 关（`InitTask.c:229`–`233`，与 `Bootloader/Inc/boot.h:161` 的注释一致）。
 31. **休眠以 1 ms tick 计**（`configTICK_RATE_HZ = 1000`，`Core/Inc/FreeRTOSConfig.h:74`）；`Screen_Sleeptime == 0` 表示关闭休眠（`SensorTask.c:141`）；改完休眠时间必须调 `Sensor_ResetIdleTimer()`（`gui_settings.c:215`）。
 32. **风扇回差 2 ℃、满速至少比启转高 5 ℃**（`SensorTask.c:89`–`103`），否则会每秒启停或除零。
+33. **IWDG 由 9 个任务的心跳共同喂**（`UserCode/Task/WdtTask.c:176` `wdt_monitor`）：`wdt_deadline_ms[]`（`WdtTask.c:51`）与 `WdtTaskId_t`（`WdtTask.h:18`）顺序强绑定，加心跳源必须同时改三处；`Wdt_Init()` 只能由 `InitTask.c:85` 在所有任务与参数就位后调一次，且监控线程 `osThreadNew` 失败时**不许开狗**（否则 1.5 s 复位循环）；`wdt_report()` 只能传静态缓冲（`CDC_Transmit_FS` 只登记指针，传栈缓冲会把 USB 卡死）；APP_AWG / GUI / LcdFlush / Calibrate 刻意不计入判定（事件驱动或等人操作）。

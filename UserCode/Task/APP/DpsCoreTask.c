@@ -29,6 +29,7 @@
 #include "UserDefineManage.h"
 #include "SwitchManager.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "PID.h"
 #include "format.h"
 #include <string.h>
@@ -923,6 +924,7 @@ void Start_DpsCoreTask(void *argument) {
     osThreadSuspend(DpsCoreTaskHandle);
 
     for (;;) {
+        Wdt_Kick(WDT_DPS);      // 心跳：电源主任务（1ms 节拍）
         // 界面更新计时（每10ms+1）
         widgets_update_time_count++;
         // 时间更新计时（仅电源开启时）
@@ -1708,6 +1710,7 @@ void Start_PIDTask(void *argument) {
     bool     last_dac_valid = false;
 
     for (;;) {
+        Wdt_Kick(WDT_PID);      // 心跳：PID 子任务（1ms 节拍）
         // 仅当电源开启时执行保护判定、PID运算和DAC更新
         if (IsPowerOn == true) {
             // ---------- 断电保护：过压 / 过流 / 短路 ----------

@@ -7,6 +7,7 @@
 #include "lcd_draw_api.h"
 #include "stm32f4xx_hal.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "os_handles.h"
 #include "SwitchManager.h"
 #include "tim.h"
@@ -179,6 +180,7 @@ void Start_DmmCoreTask(void *argument) {
             dps_time_count = 0;
         }
 
+        Wdt_Kick(WDT_DMM);      // 心跳：测量/刷新主循环
         // 任务延时10ms，控制循环频率
         osDelay(10);
     }

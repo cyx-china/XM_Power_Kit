@@ -23,6 +23,7 @@
 | P0-02 | FATFS 全局 fil / res / br 跨任务共享 | 参数 / 图形 / 文件服务 | 已修复·已上板并发压测（400 轮 0 失败） | 2026-12-01 |
 | P0-03 | 参数文件无 magic/版本/CRC，Save/Reset 原地覆盖 | UserDefineManage（参数持久化） | 已修复·已上板验证（A/B 双槽 + 迁移 + 损坏回落） | 2026-12-01 |
 | P0-04 | 参数加载后不做范围/NaN 校验 | UserDefineManage（参数持久化） | 已修复·已上板验证（20 组非法值全回默认，20 组合法值零误修） | 2026-12-01 ~ 12-02 |
+| P0-05 | 全工程无 IWDG / WWDG 看门狗 | 系统 / 任务调度 | 已修复·已上板验证（挂起 SensorTask 后 1.5 s 复位；4 分钟老化 0 复位） | 2026-12-02 |
 
 ---
 
@@ -1260,3 +1261,72 @@ DAC 系数规则是 `-100000 … -0.001`，0 天然在量程外，会被同一�
 - 规则边界必须围着默认值放宽：窄了会把合法校准值判成非法并**静默**改回默认。
 - 校验是静默的，唯一线索是诊断页的 `!N`；`UserParam_GetRepairCount()` 只在 `LoadAllValues` 里更新，GUI 改参数不会刷新它。
 - `DPS_Current_Zero_K/B = 0` 是「未校准」的合法值，不能当越界处理（规则里留了 0 在内）。
+
+## P0-05 全工程无 IWDG / WWDG 看门狗
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-05
+- **状态**：已修复，Release 构建通过，**已上板验证**（挂起注入 + 4 分钟老化）
+- **日期**：2026-12-02
+- **新增文件**：`UserCode/Task/WdtTask.c`（311 行）、`UserCode/Task/WdtTask.h`（46 行）
+- **改动文件**：`UserCode/Task/InitTask.c:85`（唯一启动点）、`SensorTask.c:60`、`IndevDetectTask.c:45`、`PdTask.c:422`、`AwgTask.c:799`、`SerialCoreTask.c:246`、`DsoCoreTask.c:419`、`DmmCoreTask.c:183`、`DpsCoreTask.c:927` / `:1713`（9 处心跳）
+- **文档**：`docs/UserCode/Task/WdtTask.md`（新增）、`docs/ARCHITECTURE.md`（14→15 任务）、`docs/_constraints_system.md` 第 33 条、`AGENTS.md` 组件表、`docs/INDEX.json`（+11 函数，778→789）
+
+### 1. 问题现象
+
+全工程 grep 不到 `IWDG`/`WWDG` 任何寄存器操作。后果是"任务还在、但不干活"这一类故障没有任何自愈手段：
+GUI 卡死、PID 死循环、DSO 采集停摆、SerialCoreTask 死锁，都只能等人发现后手动断电。
+
+FreeRTOS 只保证"调度器还在切任务"，不保证"每个任务都在推进"，所以单靠 SysTick 或 `HAL_GetTick()` 做超时也没用。
+
+### 2. 根因
+
+1. 没有使能独立看门狗（IWDG 由 LSI 驱动，一旦启动无法关闭，最适合做最后兜底）。
+2. `Core/Inc/stm32f4xx_hal_conf.h` 没有 `HAL_IWDG_MODULE_ENABLED`（CubeMX 生成，改 .ioc 之外的修改会在下次重新生成时丢失），
+   所以走 `HAL_IWDG_Init()` 这条路要么编不过、要么改配置被覆盖。
+
+### 3. 改动
+
+- **喂狗条件从"监控任务自己活着"改成"所有应跑任务都在期限内踢过心跳"**：
+  `wdt_monitor`（`WdtTask.c:176`，100 ms 周期，栈 256*4 字节，`osPriorityLow`）遍历 9 个心跳源，
+  全部满足 `now - s_last_beat_tick[id] <= wdt_deadline_ms[id]` 才写一次 `IWDG->KR = 0xAAAA`。
+- **期限表** `wdt_deadline_ms[]`（`WdtTask.c:51`）：Sensor 600、Indev 300、Dps 400、PID 300、Dso 2000、Awg 0、Dmm 800、Pd 2000、Serial 0（0 = 只记录不判定）。
+  Dso 给 2000 ms 是因为时基 100 ms/div 时 `refresh_time/2 = 1250 ms`；收紧到 500 ms 会在慢时基下误复位。
+- **按 APP 决定要求哪些任务**（`wdt_required`，`WdtTask.c:158`）：Sensor/Indev 永远要求；切 APP 后给 2 s 宽限期；
+  `APP_POWER` 要 Dps+PID，`APP_DSO/DMM/PD` 各要自己的任务；`APP_AWG` 不要（`AwgTask` 空闲时阻塞在按键队列 `osWaitForever`）；
+  GUI / `LcdFlushTask` / `CalibrateTask` 不参与——界面卡死不该掩盖真正的逻辑死锁，校准是等人操作的。
+- **IWDG 定时 1.5 s**：`wdt_hw_start()`（`WdtTask.c:115`）自己开 LSI、等 LSIRDY，然后
+  `KR=0x5555` → `PR=4`（÷32 → 1 kHz）→ `RLR=1500` → `KR=0xAAAA` → `KR=0xCCCC` 启动，
+  再等 `IWDG_SR` 的 `PVU/RVU` 清零后重写一次并回读校验。
+- **失联记录写 `.noinit`**：`g_wdt_hang`{magic, hung_id, tick, feed_count}（`WdtTask.c:48`），复位后 `Wdt_Init` 读出，
+  串口打 `WDT: on, last reset=IWDG hang=Sensor`，然后清 magic 避免重复报。
+- **调试冻结**：`__HAL_DBGMCU_FREEZE_IWDG()`，断点停下时不被狗咬。
+
+### 4. 上板验证（COM3 + OpenOCD）
+
+| 项目 | 方法 | 结果 |
+|---|---|---|
+| IWDG 真的起来且参数生效 | OpenOCD `mdw 0x40003000 4` | `KR=0, PR=4, RLR=0x5DC(1500), SR=0` |
+| 监控任务在喂 | 读 `s_feed_count`（`0x2000e088`）间隔 3 s | 149 → 181（10.7 次/s，与 100 ms 周期一致） |
+| 心跳源在踢 | 读 `s_beat`（`0x2000e004`）间隔 3 s | Sensor 136→162（8.7/s）、Indev 1697→2019（107/s） |
+| **任务挂起 → 复位** | 临时探针：`Screen_Sleeptime == 3600` 时 `SensorTask` 在 5 s 后 `for(;;){}` | **6.54 s 时 USB 消失**（5.0 s 挂起 + ~1.5 s IWDG），随后重新枚举，参数 `Screen_Sleeptime` 仍为 3600，恢复后串口正常 |
+| 正常老化 | 240 s 内每 5 s 发一次 `CMD_SYS_INFO` | **45 次轮询 0 失败**，无复位（243 s） |
+| 无复位循环 | `RCC->CSR` 复位标志、`g_sys_error` 全 0 | 通过 |
+
+探针验证完已删除（`SensorTask.c` 里 `WDT_SENSOR` 心跳后已无临时块），重烧后 4 分钟老化 0 复位。
+
+### 5. 踩坑记录（都是这次上板才发现）
+
+1. **`osThreadNew` 漏了**：第一版只在 `Wdt_Init` 里开狗、忘了建监控任务，没人喂 → 每 ~2.2 s 复位一次（1.5 s 狗 + 0.7 s 启动），
+   `g_sys_error` 全 0 排除了 `Error_Handler`，最后靠"`s_beat` 只有 2.9 s 的量"定位。现在 `osThreadNew` 失败时**不开狗**。
+2. **`IWDG_SR` 的 `PVU/RVU` 在未启动时恒为 1**：照 RM0090"先等 SR 清零再启动"会死等，且此时写 `PR/RLR` 被硬件忽略（回读仍是默认 `PR=0`/`RLR=0xFFF`）。
+   正确顺序是先写好 `PR/RLR` 再 `0xCCCC` 启动，启动后 SR 才清。
+3. **`CDC_Transmit_FS` 只登记指针**：最先用栈上 `char msg[64]` 直接发，函数返回后 USB 中断读到已释放内存，**整条 USB 卡死**（设备不再枚举）。
+   改成静态 `s_report_buf[96]`。
+4. **LTO 会内联掉 static 符号**：`nm` 里找不到 `s_hung_id`/`s_dog_ok`，调试时只能读保留下来的 `s_beat`/`s_feed_count`/`g_wdt_hang`。
+
+### 6. 遗留
+
+- **24 h 老化没做**，只做了 4 分钟（45 次轮询 0 失败）。长时间 LSI 温漂（26~39 kHz → 真实窗口 1.2~1.85 s）需要现场观察。
+- 诊断页没有显示看门狗状态（`gui_diag.c` 的 `DIAG_ITEM_NUM = 8` 已把 320x240 纵向空间用满），现场只能看串口 banner 或 `Wdt_GetXxx()`。
+- `WDT_IWDG_RELOAD = 1500`（1.5 s）比 ROADMAP 建议的 2 s 短；要更宽松可改 2000（最坏 2.46 s）。
+- HardFault 目前由 `Error_Handler_Report`（P0-06）忙等 2 s 后软复位，与 IWDG 1.5 s 会"抢"——两者都能恢复，但复位原因可能记成 IWDG 而不是 HardFault。

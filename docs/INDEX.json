@@ -9,10 +9,10 @@
   "改代码前：必读该组件 doc 的「五、约束与陷阱」与 docs/_constraints_*.md 对应模块的汇总（每条都带 文件:行号，grep 即可回到源码）。"
  ],
  "totals": {
-  "component_docs": 68,
-  "overview_docs": 8,
+  "component_docs": 70,
+  "overview_docs": 6,
   "documented_functions": "见 groups[].functions（组件文档函数表条目数）；functions 为按名反查定义位置的完整索引",
-  "constraints_total": 425,
+  "constraints_total": 426,
   "constraints_by_file": {
    "_constraints_bootloader": {
     "bullets": 44,
@@ -47,12 +47,12 @@
     "table_rows": 0
    },
    "_constraints_system": {
-    "bullets": 30,
+    "bullets": 31,
     "table_rows": 0
    }
   },
   "constraints_usage": "constraints_by_file[x].bullets + table_rows = 带 文件:行号 引用的条目数；两种格式只是排版差异。",
-  "functions_lookup_entries": 760
+  "functions_lookup_entries": 789
  },
  "groups": {
   "Bootloader": [
@@ -4295,6 +4295,69 @@
      }
     ],
     "kind": "component"
+   },
+   {
+    "doc": "docs/UserCode/Task/WdtTask.md",
+    "title": "WdtTask（WdtTask.c / WdtTask.h）",
+    "lines": 79,
+    "functions": [
+     {
+      "name": "wdt_task_name",
+      "static": true,
+      "loc": "WdtTask.c:79"
+     },
+     {
+      "name": "wdt_report",
+      "static": true,
+      "loc": "WdtTask.c:99"
+     },
+     {
+      "name": "wdt_hw_start",
+      "static": true,
+      "loc": "WdtTask.c:115"
+     },
+     {
+      "name": "wdt_feed",
+      "static": true,
+      "loc": "WdtTask.c:153"
+     },
+     {
+      "name": "wdt_required",
+      "static": true,
+      "loc": "WdtTask.c:158"
+     },
+     {
+      "name": "wdt_monitor",
+      "static": true,
+      "loc": "WdtTask.c:176"
+     },
+     {
+      "name": "Wdt_Init",
+      "static": false,
+      "loc": "WdtTask.c:230"
+     },
+     {
+      "name": "Wdt_Kick",
+      "static": false,
+      "loc": "WdtTask.c:293"
+     },
+     {
+      "name": "Wdt_GetFeedCount",
+      "static": false,
+      "loc": "WdtTask.c:301"
+     },
+     {
+      "name": "Wdt_GetHungId",
+      "static": false,
+      "loc": "WdtTask.c:305"
+     },
+     {
+      "name": "Wdt_GetLastBootHungId",
+      "static": false,
+      "loc": "WdtTask.c:309"
+     }
+    ],
+    "kind": "component"
    }
   ],
   "UserCode/Utils": [
@@ -5148,7 +5211,17 @@
   "yahei16x20": "font.c:52",
   "yahei18x18": "font.c:227",
   "yahei20x20": "font.c:258",
-  "yahei24x24": "font.c:645"
-
+  "yahei24x24": "font.c:645",
+  "wdt_task_name": "WdtTask.c:79",
+  "wdt_report": "WdtTask.c:99",
+  "wdt_hw_start": "WdtTask.c:115",
+  "wdt_feed": "WdtTask.c:153",
+  "wdt_required": "WdtTask.c:158",
+  "wdt_monitor": "WdtTask.c:176",
+  "Wdt_Init": "WdtTask.c:230",
+  "Wdt_Kick": "WdtTask.c:293",
+  "Wdt_GetFeedCount": "WdtTask.c:301",
+  "Wdt_GetHungId": "WdtTask.c:305",
+  "Wdt_GetLastBootHungId": "WdtTask.c:309"
  }
 }

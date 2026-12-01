@@ -28,6 +28,7 @@
 #include "lcd_draw_api.h"
 #include "main.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "os_handles.h"
 #include "SwitchManager.h"
 #include "tim.h"
@@ -415,6 +416,7 @@ void Start_DsoCoreTask(void *argument) {
             }
         }
 
+        Wdt_Kick(WDT_DSO);      // 心跳：采集/绘制主循环
         osDelay(10); // 任务延时
     }
 }

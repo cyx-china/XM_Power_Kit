@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include "lcd_draw_api.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "os_handles.h"
 #include "ST7789.h"
 #include "wave_generator.h"
@@ -795,6 +796,7 @@ void Start_AwgTask(void *argument) {
     for (;;) {
         // 读取按键事件消息（原来超时给 0，取不到就立刻返回，等于 100% 占着 CPU 空转）
         if (osMessageQueueGet(KeyEventQueueHandle, &AWG_Keymsg, NULL, osWaitForever) == osOK) {
+            Wdt_Kick(WDT_AWG);  // 只记录不判定：本任务无按键时长期阻塞在队列上
             // 分发到当前页面的处理函数
             page_handlers[awg_current_page](AWG_Keymsg);
         }

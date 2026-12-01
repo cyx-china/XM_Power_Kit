@@ -26,6 +26,7 @@
 #include "tim.h"
 #include "SwitchManager.h"
 #include "UserDefineManage.h"
+#include "WdtTask.h"
 
 static void FAN_Regulation(void);
 static void SleepingProcess(void);
@@ -56,6 +57,7 @@ void Start_SensorTask(void *argument){
     uint8_t counter = 0;
     for(;;)
     {
+        Wdt_Kick(WDT_SENSOR);   // 心跳：本任务是最基础的传感器/风扇/休眠节拍
         counter++;
         if(counter > 8) {   // 每1s调控一次风扇,以及睡眠检测
             FAN_Regulation();

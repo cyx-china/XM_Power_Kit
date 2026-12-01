@@ -25,6 +25,7 @@
 #include "stm32f4xx_hal.h"
 #include "UserDefineManage.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "Utils/fs_guard.h"
 
 #define BT_CFG_PATH     "0:/btcfg.bin"
@@ -242,6 +243,7 @@ void Start_SerialCoreTask(void const * argument) {
         if (osMessageQueueGet(SerialReqQueueHandle, &s_req, NULL, osWaitForever) != osOK) {
             continue;
         }
+        Wdt_Kick(WDT_SERIAL);   // 只记录不判定：事件驱动，空闲时阻塞在队列上
         Serial_Handle(&s_req);
         Serial_RebootIfPending();
     }

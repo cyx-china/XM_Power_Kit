@@ -20,6 +20,7 @@
 #include "cmsis_os2.h"
 #include "Encoder.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "Keys.h"
 #include "os_handles.h"
 #include "tim.h"
@@ -41,6 +42,7 @@ void Start_IndevDetectTask(void *argument) {
 
 
     for (;;) {
+        Wdt_Kick(WDT_INDEV);    // 心跳：按键/编码器/蜂鸣
         if (osMessageQueueGet(BeezerQueueHandle, &BeezerTime, NULL, 0) == osOK) {
             if (UserParam.Beezer_Volume == 0U) {
                 // 音量为 0：直接丢弃本次蜂鸣请求（CCR 若按 (0-1)/2 计算会变成 32767，三极管常通发热）

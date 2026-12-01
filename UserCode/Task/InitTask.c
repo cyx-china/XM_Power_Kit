@@ -22,6 +22,7 @@
 #include "usart.h"
 #include "usb_device.h"
 #include "UserTask.h"
+#include "WdtTask.h"
 #include "ff.h"
 #include "Flash.h"
 #include "i2c.h"
@@ -81,6 +82,7 @@ void Start_InitTask(void *argument)
   bool result = Sys_Init();
   if (result == true) {
     Serial_Init();                              // 启动上位机通信（USB CDC + 蓝牙 USART3）
+    Wdt_Init();                                 // 最后一步开狗：所有任务与参数都已就位
     osThreadResume(PageSelectTaskHandle);       // 释放 App 切换任务
     osThreadExit();                             // 任务自删除
   }
