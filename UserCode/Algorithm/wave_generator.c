@@ -35,10 +35,26 @@ static uint8_t dac_swap_on(void);
 static HAL_StatusTypeDef wavegen_apply_bias(void);
 static void wavegen_stop_dma(void);
 static void noise_fill(uint16_t start, uint16_t count);
+static uint16_t wave_clamp_dac(float val);
 static void noise_dma_irq_enable(void);
 static void noise_dma_irq_disable(void);
 
 // ------------------- 内部函数实现 -------------------
+
+/**
+ * @brief  把浮点 DAC 码钳位到 [0, DAC_MAX] 后再取整
+ * @param  val: 期望输出的 DAC 码（浮点，可能为负、超量程或 NaN）
+ * @return 合法的 12 位 DAC 码
+ * @note   必须先钳位再转 uint16_t。负 float 直接转 uint16_t 是实现定义行为，
+ *         arm-none-eabi-gcc 上是"按模回绕"：-1 → 65535，再被 > DAC_MAX 钳到 4095，
+ *         所以旧写法 dac1_buffer[i] < 0 恒假，负向超幅时波形会顶到满量程（P0-16）。
+ *         用 !(val > 0) 判断顺带挡住 NaN（NaN 与任何数比较都为假）。
+ */
+static uint16_t wave_clamp_dac(float val) {
+    if (!(val > 0.0f))          { return 0U; }
+    if (val >= (float)DAC_MAX)  { return (uint16_t)DAC_MAX; }
+    return (uint16_t) roundf(val);
+}
 
 /**
  * @brief 通用初始化函数，用于所有波形的前置配置
@@ -217,8 +233,7 @@ HAL_StatusTypeDef WaveGen_Sin(float freq, float amplitude, float bias, float dut
     for (uint16_t i = 0; i < N; i++) {
         float theta = 2 * (float)M_PI * i / N;
         float val = 2047.5f + amp_code * sinf(theta);
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -231,11 +246,9 @@ HAL_StatusTypeDef WaveGen_Square(float freq, float amplitude, float bias, float 
     if (WaveGen_CommonInit(freq, &N, amplitude, bias, &amp_code) != HAL_OK) return HAL_ERROR;
 
     uint16_t high_samples = (uint16_t)roundf(N * duty_cycle);
-    uint16_t high_level = (uint16_t)roundf(2047.5f + amp_code);
-    uint16_t low_level = (uint16_t)roundf(2047.5f - amp_code);
-
-    high_level = (high_level > DAC_MAX) ? DAC_MAX : high_level;
-    low_level = (low_level < 0) ? 0 : low_level;
+    /* 先按浮点钳位再转 uint16_t：负值直接转换会回绕成大正数（见 wave_clamp_dac 注释） */
+    uint16_t high_level = wave_clamp_dac(2047.5f + amp_code);
+    uint16_t low_level  = wave_clamp_dac(2047.5f - amp_code);
 
     for (uint16_t i = 0; i < N; i++) {
         dac1_buffer[i] = (i < high_samples) ? high_level : low_level;
@@ -272,8 +285,7 @@ HAL_StatusTypeDef WaveGen_Sawtooth(float freq, float amplitude, float bias, floa
             // 下降沿
             val = 2047.5f + amp_code - (((float)(i - breakpoint)) / fall_div) * total_amp_span;
         }
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -289,8 +301,7 @@ HAL_StatusTypeDef WaveGen_HalfWaveRect(float freq, float amplitude, float bias, 
         float sin_val = sinf(theta);
         // 负半周削波为0
         float val = 2047.5f + amp_code * ((sin_val > 0) ? sin_val : 0);
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -305,8 +316,7 @@ HAL_StatusTypeDef WaveGen_FullWaveRect(float freq, float amplitude, float bias, 
         float theta = (float)M_PI * i / N;
         // 取绝对值，实现全波整流
         float val = 2047.5f + amp_code * fabsf(sinf(theta));
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -326,8 +336,7 @@ HAL_StatusTypeDef WaveGen_UpStep(float freq, float amplitude, float bias, float 
         if (step_number >= NUM_STEPS) step_number = NUM_STEPS - 1;
 
         float val = 2047.5f - amp_code + step_number * step_voltage;
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -347,8 +356,7 @@ HAL_StatusTypeDef WaveGen_DownStep(float freq, float amplitude, float bias, floa
         if (step_number >= NUM_STEPS) step_number = NUM_STEPS - 1;
 
         float val = 2047.5f + amp_code - step_number * step_voltage;
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -371,8 +379,7 @@ HAL_StatusTypeDef WaveGen_ExpRise(float freq, float amplitude, float bias, float
         // 映射到 DAC 电压范围（从 MIN 到 MAX）
         float val = 2047.5f - amp_code + exp_val * 2 * amp_code;
 
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -395,8 +402,7 @@ HAL_StatusTypeDef WaveGen_ExpDecay(float freq, float amplitude, float bias, floa
         // 映射到 DAC 电压范围（从 MAX 到 MIN）
         float val = 2047.5f - amp_code + exp_val * 2 * amp_code;
 
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -446,8 +452,7 @@ HAL_StatusTypeDef WaveGen_MultiTone(float freq, float amplitude, float bias, flo
         }
         // 归一化并转换为DAC码值
         float val = 2047.5f + (amp_code / total_ratio) * combined_val;
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -470,8 +475,7 @@ HAL_StatusTypeDef WaveGen_Sinc(float freq, float amplitude, float bias, float du
         }
 
         float val = 2047.5f + amp_code * sinc_val;
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -491,8 +495,7 @@ HAL_StatusTypeDef WaveGen_Lorenz(float freq, float amplitude, float bias, float 
 
         // 将0~1范围的lorenz_val映射到 -amp_code ~ +amp_code
         float val = 2047.5f - amp_code + lorenz_val * 2 * amp_code;
-        dac1_buffer[i] = (uint16_t)roundf(val);
-        dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];
+        dac1_buffer[i] = wave_clamp_dac(val);
     }
 
     return wavegen_commit(N);
@@ -554,8 +557,8 @@ HAL_StatusTypeDef WaveGen_Noise(float freq, float amplitude, float bias, float d
     // 噪声的直流偏置也要用上（原实现把 bias 传成了 0，偏置旋钮对噪声无效）
     float lo = 2047.5f - amp_code;
     float hi = 2047.5f + amp_code;
-    s_noise_lo = (uint16_t)roundf((lo < 0.0f) ? 0.0f : lo);
-    s_noise_hi = (uint16_t)roundf((hi > (float)DAC_MAX) ? (float)DAC_MAX : hi);
+    s_noise_lo = wave_clamp_dac(lo);
+    s_noise_hi = wave_clamp_dac(hi);
 
     lcg_seed = osKernelGetSysTimerCount();
     noise_fill(0, N);
@@ -651,3 +654,4 @@ void WaveGen_ApplyDacSwap(void) {
         s_noise_on = 1;
     }
 }
+

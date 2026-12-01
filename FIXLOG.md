@@ -10,6 +10,7 @@
 | 编号 | 标题 | 模块 | 状态 | 日期 |
 |---|---|---|---|---|
 | P0-01 | ADC 时钟使能顺序错误 + 重配前未复位句柄（DPS / DMM / DSO 三处） | DPS / DMM / DSO / Core | 已修复·已上板验证（DPS 入页配置正确） | 2026-11-30 ~ 12-01 |
+| P0-16 | AWG 波形库负向钳位是死代码 | AWG / Algorithm | 已修复·上板对照（本平台无可观测差异，属 UB/告警清理） | 2026-12-01 |
 
 ---
 
@@ -217,3 +218,73 @@ DPS 输出关闭、任务运行 600 ms 后 Voltage 读出 0x7FC00000（NaN）。
 
 - 影响：DPS 界面电压显示 NaN；不影响本 BUG 的寄存器结论。
 - 处置：**不属 P0-01**。P0-04（参数加载范围/NaN 校验）会给 LoadAllValues 加 isfinite + 范围钳位，把 NaN 打回默认值；bootloader 侧留待 P0-08/P0-12 重编重烧后复核。
+
+---
+
+## P0-16 AWG 波形库负向钳位是死代码
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-16
+- **状态**：已修复并上板对比验证；**结论修正**：在 Cortex-M4 + arm-none-eabi-gcc 上这是"死代码 + UB + 12 条告警"，不是可观测的硬件缺陷（见第 4 节）
+- **日期**：2026-12-01
+- **改动文件**：`UserCode/Algorithm/wave_generator.c`
+
+### 1. 问题
+
+12 个波形生成函数都是这个写法：
+
+```c
+dac1_buffer[i] = (uint16_t)roundf(val);          // 先转 uint16_t
+dac1_buffer[i] = (dac1_buffer[i] > DAC_MAX) ? DAC_MAX
+               : (dac1_buffer[i] < 0) ? 0 : dac1_buffer[i];   // 再判 <0 —— 恒假
+```
+
+`dac1_buffer` 是 `uint16_t`，`< 0` 永远不成立，所以负向钳位（`? 0`）是死代码。
+编译时 `wave_generator.c` 报 12 条 `comparison is always false`（P2-40 想让该文件进 `-Werror`，必须先把这里清掉）。
+
+另外 `WaveGen_Square` 的 `low_level` 与 `WaveGen_Noise` 的上下限也是同样的"先转再判"顺序。
+
+### 2. 根因
+
+C 标准规定：浮点值转无符号整型时，若值不在目标类型可表示范围内，行为**未定义**（C99 6.3.1.4）。
+旧写法先做这个转换、再想用 `< 0` 兜底，顺序颠倒——转换后的结果已经不是"负"的了。
+
+### 3. 修复
+
+新增一个统一入口（`UserCode/Algorithm/wave_generator.c`）：
+
+```c
+static uint16_t wave_clamp_dac(float val) {
+    if (!(val > 0.0f))          { return 0U; }                  // 顺带挡住 NaN
+    if (val >= (float)DAC_MAX)  { return (uint16_t)DAC_MAX; }
+    return (uint16_t) roundf(val);
+}
+```
+
+- 11 处 `dac1_buffer[i] = (uint16_t)roundf(val)` + 下一行钳位 → `dac1_buffer[i] = wave_clamp_dac(val);`
+- `WaveGen_Square`：`high_level`/`low_level` 改为 `wave_clamp_dac(2047.5f ± amp_code)`，删掉两行事后钳位
+- `WaveGen_Noise`：`s_noise_lo/s_noise_hi` 也走 `wave_clamp_dac`
+- 用 `!(val > 0.0f)` 而不是 `val <= 0.0f`，是为了让 NaN 也落到 0（NaN 与任何数比较都为假）
+
+### 4. 上板验证（含"修复前"对照）
+
+临时在 `InitTask` 末尾和 `wave_generator.c` 加自检：把 `UserParam.DDS_Factor` 强制成 2.0（`amp_code` = 4.95×4095/(2×3.3) = 3071 > 2047.5，正弦下半周必落负值），依次调用 Sin/Square/Sawtooth，扫描 `dac1_buffer` 统计 min/max/等于 0 的样本数/等于 4095 的样本数，结果放 `volatile uint16_t g_wave_test[4][6]`，用 OpenOCD 读回。
+
+| 版本 | 波形（N=500） | min | max | ==0 样本 | ==4095 样本 |
+|---|---|---|---|---|---|
+| 修复前（HEAD 原码） | Sine | 0 | 4095 | 133 | 133 |
+| 修复前 | Square | 0 | 4095 | 250 | 250 |
+| 修复前 | Sawtooth | 0 | 4095 | 84 | 84 |
+| **修复后** | Sine | 0 | 4095 | **133** | **133** |
+| **修复后** | Square | 0 | 4095 | **250** | **250** |
+| **修复后** | Sawtooth | 0 | 4095 | **84** | **84** |
+
+**两者完全一致。** 原因：Cortex-M4 没有"浮点转无符号"的截断指令，GCC 生成的是 `VCVTR.U32.F32`，它在值 <0 时**饱和到 0**（ARM 架构保证），所以旧代码在负面值上碰巧等价于新代码。
+
+结论修正（写进本项）：P0-16 在本平台**没有可观测的硬件缺陷**（不会出现"输出顶到 4095 平台"），原来那条判断是纸上推演；它真正的问题是 **C 标准 UB（换了编译器/优化等级就可能变）+ 12 条告警 + 死代码**，属于必须清理但风险较低的一类。
+
+### 5. 构建与遗留
+
+- `wave_generator.c` 现在 0 条 `comparison always false` 告警；可继续做 P2-40（该文件加 `-Werror`）
+- text 173820（含自检的旧版）→ **173312**（干净修复版，比 P0-01 后的 173600 少 288 B，因为 12 处内联钳位收敛成一个函数）
+- 自检代码（`WAVE_SELFTEST`/`g_wave_test`/`WaveGen_SelfTest` 与 `InitTask` 里的调用）已全部删除
+- 未做：负向偏置/超幅的真实示波器波形观察（需要按键进 AWG 界面，本次无法操作）
