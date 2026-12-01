@@ -185,6 +185,7 @@ volatile bool IsPowerOn = false;             // 电源使能：true-开启，fal
 
 static volatile uint8_t dps_fault_request = 0;          // PID 任务请求主任务执行保护关机（1=有待处理跳闸）
 static DpsFault_t       dps_fault_shown = DPS_FAULT_NONE;   // 当前正在显示的保护提示（NONE=没有）
+static bool             dps_dac_alert = false;          // DAC 未就绪提示条正在显示（仅主任务内使用）
 
 volatile uint16_t dps_adc_raw_buf[128] = {0};  // ADC原始采样缓冲区（128个值，偶数列-电压，奇数列-电流）
 
@@ -411,9 +412,9 @@ void Start_PIDTask(void *argument);                         // PID运算子任�
 // 通用辅助函数
 static void digit_page_handler(KeyEventMsg_t msg, const DigitEditContext_t *ctx);   // 数位编辑通用处理
 static void apply_quick_set_by_index(uint8_t index);                                // 应用指定索引的快速设置参数
-static void Dps_TurnOutputOn(void);                                                 // 打开输出（含保护复位）
+static bool Dps_TurnOutputOn(void);                                                 // 打开输出（含保护复位），false=DAC 写失败未合闸
 static void Dps_TurnOutputOff(void);                                                // 关闭输出（手动关机与保护跳闸共用）
-static void Dps_DrawProtectDialog(void);                                            // 保护提示框
+static void Dps_DrawProtectDialog(const char *code);                                 // 保护提示框（code=OVP/OCP/SCP/DAC）
 void DPS_Cal_CaptureStart(void);                                                     // 校准用：开始累加原始计数
 void DPS_Cal_CaptureStop(uint16_t *raw_v, uint16_t *raw_i, uint32_t *n);              // 校准用：停止累加并取均值
 
@@ -645,14 +646,25 @@ void CB_DPS_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
  * @brief  复位控制环并把 DAC 立即写到位
  * @note  必须在打开输出级（DpsPower_ON）之前调用：
  *        控制环状态（尤其恒流模式下的 DAC）是上一次运行遗留的，直接沿用会在开机瞬间输出异常电压。
- */
-static void Dps_ResetOutputAndWriteDac(void) {
+  * @retval true-DAC 已写入；false-互斥锁或 I2C 失败，不能合闸
+*/
+static bool Dps_ResetOutputAndWriteDac(void) {
     PID_ResetOutput();
-    // I2C3 上只有 DC 这颗 DAC，但 PID 任务会并发写同一条总线，必须用互斥锁串行化
-    if (osMutexAcquire(IIC3_MutexHandle, osWaitForever) == osOK) {
-        MCP4725_WriteFast(&hmcp4725_DC, pid_controller.current_dac, MCP4725_MODE_NORMAL);
+    // I2C3 上只有 DC 这颗 DAC，但 PID 任务会并发写同一条总线，必须用互斥锁串行化。
+    // 写成功与否必须报出去：MCP4725 保持上一次的输出，写失败还合闸就是输出未知电压。
+    for (uint8_t attempt = 0U; attempt < 2U; attempt++) {
+        if (osMutexAcquire(IIC3_MutexHandle, osWaitForever) != osOK) {
+            return false;   // 锁句柄未创建/参数错误，重试也没有意义
+        }
+        HAL_StatusTypeDef st = MCP4725_WriteFast(&hmcp4725_DC, pid_controller.current_dac,
+                                                 MCP4725_MODE_NORMAL);
         osMutexRelease(IIC3_MutexHandle);
+        if (st == HAL_OK) {
+            return true;
+        }
+        osDelay(1);         // I2C 忙/超时：等一个节拍再试一次
     }
+    return false;
 }
 
 /* ========================== 输出开关与保护提示 ========================== */
@@ -660,17 +672,29 @@ static void Dps_ResetOutputAndWriteDac(void) {
 /**
  * @brief  打开输出
  * @note   先清保护锁存并进入静默期，再把 DAC 写回目标电压位置，最后按顺序合闸
- * @retval 无
+ * @retval true-已合闸；false-DAC 未就绪，输出保持断开
  */
-static void Dps_TurnOutputOn(void) {
+static bool Dps_TurnOutputOn(void) {
+    // 前置条件：DAC 已写入。写失败时三路开关保持断开并返回 false，
+    // 由调用方弹“DAC 未就绪”提示。IsPowerOn 也要等写成功之后才置位，
+    // 否则 PID 任务会立刻拿旧的 DAC 值参与控制。
+    if (!Dps_ResetOutputAndWriteDac()) {
+        IsPowerOn = false;
+        DpsSafety_Disarm();             // 清防抖计时；输出本来就没合闸
+        DpsPower_OFF();                 // 双保险：确保三路开关都在断开态
+        DpsRelease_ON();
+        DpsDc_OFF();
+        DpsGnd_OFF();
+        return false;
+    }
     IsPowerOn = true;
     DpsSafety_Reset();                  // 清故障 + 重启防抖窗口（上电瞬间不算过压/过流）
-    Dps_ResetOutputAndWriteDac();       // 先把 DAC 写回目标电压位置，再打开输出级
     DpsPower_ON();
     osDelay(10);
     DpsRelease_OFF();
     DpsGnd_ON();
     DpsDc_ON();
+    return true;
 }
 
 /**
@@ -690,11 +714,11 @@ static void Dps_TurnOutputOff(void) {
 
 /**
  * @brief  绘制保护提示框
+ * @param  code: 左侧固定位置显示的短码（OVP/OCP/SCP/DAC）
  * @note   全 ASCII 文案，直接用现成字库；三行：保护码 / OUTPUT OFF / SET CLEAR
  * @retval 无
  */
-static void Dps_DrawProtectDialog(void) {
-    const char *code = DpsSafety_CodeText(dps_fault_shown);
+static void Dps_DrawProtectDialog(const char *code) {
     uint16_t code_w = (uint16_t) (strlen(code) * yahei16x16.font_width +
                                   (strlen(code) - 1U) * 6U);
     uint16_t x = (uint16_t) ((320U - (code_w + 18U + 136U)) / 2U);
@@ -721,6 +745,23 @@ static void Dps_DrawProtectDialog(void) {
     lcd_draw_string((uint16_t) (x + 3U * 14U + 14U), 180, "CLEAR",
                     &JetBrainsMono14x18, 0xCE79, 0x4000, 0);
 }
+
+/**
+ * @brief  合闸失败（DAC 未就绪）时切回主界面并弹提示
+ * @note   提示条复用保护框样式，左侧码固定为 DAC；点击 SET/编码器清除。
+ *         此时输出级保持断开，不会带着旧 DAC 值合闸。
+ */
+static void Dps_ShowDacAlert(void) {
+    dps_dac_alert = true;
+    dps_fault_shown = DPS_FAULT_NONE;       // 两种提示不同时存在
+    current_page = PAGE_MAIN;
+    previous_page = PAGE_MAIN;
+    main_page_cursor_current = main_page_cursor_past = Main_Voltage;
+    DrawDpsMainBasicElement();
+    Dps_DrawProtectDialog("DAC");
+    StartBeezer(800);
+}
+
 
 /* ========================== 数位编辑通用处理函数实现 ========================== */
 /**
@@ -898,7 +939,7 @@ void Start_DpsCoreTask(void *argument) {
             previous_page = PAGE_MAIN;
             main_page_cursor_current = main_page_cursor_past = Main_Voltage;
             DrawDpsMainBasicElement();
-            Dps_DrawProtectDialog();
+            Dps_DrawProtectDialog(DpsSafety_CodeText(dps_fault_shown));
             StartBeezer(800);
             osDelay(10);
             continue;
@@ -911,6 +952,20 @@ void Start_DpsCoreTask(void *argument) {
                     (DPS_Keymsg.key == KEY_ENCODER && DPS_Keymsg.event == KEY_EVENT_CLICK)) {
                     dps_fault_shown = DPS_FAULT_NONE;
                     DpsSafety_ClearFault();
+                    DrawDpsMainBasicElement();
+                    StartBeezer(0);
+                }
+            }
+            osDelay(10);
+            continue;
+        }
+
+        // ---------- DAC 未就绪提示：同样只接受点击清除，期间不刷新页面 ----------
+        if (dps_dac_alert) {
+            if (osMessageQueueGet(KeyEventQueueHandle, &DPS_Keymsg, NULL, 0) == osOK) {
+                if ((DPS_Keymsg.key == KEY_SET && DPS_Keymsg.event == KEY_EVENT_CLICK) ||
+                    (DPS_Keymsg.key == KEY_ENCODER && DPS_Keymsg.event == KEY_EVENT_CLICK)) {
+                    dps_dac_alert = false;
                     DrawDpsMainBasicElement();
                     StartBeezer(0);
                 }
@@ -1235,7 +1290,10 @@ void dps_main_page_handler(KeyEventMsg_t msg) {
     // 长按SET：电源开关
     else if (msg.key == KEY_SET && msg.event == KEY_EVENT_LONG_PRESS) {
         if (!IsPowerOn) {
-            Dps_TurnOutputOn();             // 电源开启：更新UI + 硬件控制
+            if (!Dps_TurnOutputOn()) {      // DAC 写失败：输出级保持断开，不显示 ON
+                Dps_ShowDacAlert();
+                return;
+            }
             lcd_draw_round_rect(175, 177, 239, 200, 8, 0x9fec, 1);
             lcd_draw_string(193, 180, "ON", &JetBrainsMono14x18, 0x632c, 0x9fec, 2);
         } else {
@@ -1600,6 +1658,7 @@ void Resume_DpsCoreTask(void) {
     DpsSafety_Reset();                           // 清保护锁存，重新进入上电静默期
     dps_fault_shown   = DPS_FAULT_NONE;
     dps_fault_request = 0;
+    dps_dac_alert     = false;
 
     DPS_ADC_Init();             // 重新初始化ADC
     DrawDpsMainBasicElement();     // 绘制基础UI界面（显示 5.00V / 2.00A）
@@ -1821,7 +1880,10 @@ void dps_graph_handler(KeyEventMsg_t msg) {
     // 长按SET：电源开关
     else if (msg.key == KEY_SET && msg.event == KEY_EVENT_LONG_PRESS) {
         if (!IsPowerOn) {
-            Dps_TurnOutputOn();
+            if (!Dps_TurnOutputOn()) {      // 同上：DAC 没写成功就不合闸
+                Dps_ShowDacAlert();
+                return;
+            }
         } else {
             Dps_TurnOutputOff();
         }

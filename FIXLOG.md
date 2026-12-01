@@ -16,6 +16,7 @@
 | P0-09 | OTA 提交忽略 f_close 返回值 | OTA / 文件系统 | 已修复·未上板（需注入 close 失败） | 2026-12-01 |
 | P0-14 | DMM 二极管/电阻计算的除零与 NaN | DMM | 已修复·已上板验证判定函数（10 组边界输入） | 2026-12-01 |
 | P0-06 | Error_Handler 只闪灯不死机复位 | 系统 / main | 已修复·已上板验证（注入错误→记录→复位→恢复） | 2026-12-01 |
+| P0-19 | DPS 写 DAC 失败仍继续上电 | DPS / DpsCoreTask | 已修复·已上板验证（NACK 注入→不合闸） | 2026-12-01 |
 
 ---
 
@@ -781,4 +782,79 @@ void Error_Handler_Report(uint32_t code)
 - `SYS_LED` 的有效电平没有在代码里写死依据（`gpio.c` 初始化时写高），本项只保证"错误时灯是常亮/常灭的稳定态"，不保证"红"。实际颜色未肉眼确认。
 - 失败页那行 `LAST ERR ...` 的显示效果没看到（本机无法让初始化失败并拍照）；只验证了记录与串口报告。
 - `ErrorLog_Get()` 的返回值是 `const volatile sys_error_t *`，调用方只读；清空靠断电。
+
+---
+
+## P0-19 DPS 写 DAC 失败仍继续上电
+
+- **对应大纲条目**：docs/ROADMAP.md → P0-19
+- **状态**：代码已修复，**已上板验证（注入 I2C NACK → 不合闸 → 弹提示 → 恢复后正常）**
+- **涉及文件**：`UserCode/Task/APP/DpsCoreTask.c`
+
+### 1. 问题
+
+原 `Dps_TurnOutputOn()`：
+
+```c
+static void Dps_TurnOutputOn(void) {
+    IsPowerOn = true;
+    DpsSafety_Reset();
+    Dps_ResetOutputAndWriteDac();       // 返回值/失败都没人管
+    DpsPower_ON(); ...
+}
+```
+
+`Dps_ResetOutputAndWriteDac()` 里 `MCP4725_WriteFast()` 的 `HAL_StatusTypeDef` 被直接丢弃，`osMutexAcquire()` 失败时整段跳过。MCP4725 是"写进去才变、不写就保持上一次"的器件，所以 I2C 一颗 NACK/超时，就会**带着上一次（可能是 30V 或上一次 CC 拉满）的 DAC 值合闸**，输出瞬间是未知电压。
+
+### 2. 改动
+
+- `Dps_ResetOutputAndWriteDac()` 改返回 `bool`：互斥锁失败立即返回 false；写失败等 1 个节拍重试一次，两次都失败返回 false。
+- `Dps_TurnOutputOn()` 改返回 `bool`，**把"DAC 已写入"变成合闸的前置条件**：
+
+```c
+if (!Dps_ResetOutputAndWriteDac()) {
+    IsPowerOn = false;
+    DpsSafety_Disarm();     // 清防抖计时
+    DpsPower_OFF();         // 双保险：三路开关全部断开
+    DpsRelease_ON(); DpsDc_OFF(); DpsGnd_OFF();
+    return false;
+}
+IsPowerOn = true;           // 写成功之后才置位，PID 任务不会拿旧值参与控制
+DpsSafety_Reset(); ...合闸序列...
+```
+
+- 新增 `dps_dac_alert` 标志与 `Dps_ShowDacAlert()`：合闸失败时切回主界面，复用保护框样式弹 `DAC / OUTPUT OFF / SET CLEAR`。
+- `Dps_DrawProtectDialog(void)` 改成 `Dps_DrawProtectDialog(const char *code)`，保护跳闸处传 `DpsSafety_CodeText(dps_fault_shown)`，DAC 路径传 `"DAC"`。
+- 主循环新增与保护提示并列的 `dps_dac_alert` 分支：提示挂着时只接受点击清除，不刷新页面（否则提示框会被数值刷新覆盖）。
+- 两处长按 SET（主界面 / 曲线页）都检查返回值，失败不再画 "ON"。
+- 进入 APP 的初始化块里清 `dps_dac_alert`。
+
+### 3. 上板验证
+
+自检 `DPS_DacGateSelfTest()`（临时，`DAC_GATE_SELFTEST`）记录到 `g_dac_gate_probe[8]`，用**真实 I2C 失败**注入：把 `hmcp4725_DC.dev_addr` 改成 `0x61`（总线上没有这个从机，必然 NACK）。
+
+| 下标 | 含义 | 实测 | 期望 |
+|---|---|---|---|
+| 0 | 正常路径返回值 | 1 | 1 |
+| 1 | 正常路径 IsPowerOn | 1 | 1 |
+| 2 | NACK 时返回值 | 0 | 0 |
+| 3 | NACK 时 IsPowerOn | 0 | 0 |
+| 4 | NACK 时 PD2（DpsPower）电平 | 0 | 0（断开） |
+| 5 | 弹提示后 dps_dac_alert | 1 | 1 |
+| 6 | 弹提示后 current_page | 0 | 0（PAGE_MAIN） |
+| 7 | 恢复地址后返回值 | 1 | 1 |
+
+`mdw 0x2000E5E0 8` → `00000001 00000001 00000000 00000000 00000000 00000001 00000000 00000001`，与期望逐项一致：**DAC 写不进去时继电器不闭合，界面弹 DAC 提示**。
+
+自检代码已删除，重新构建烧写，串口正常。
+
+### 4. 构建
+
+- text **174172**（P0-06 后 173892，+280）/ data 33544 / bss 72592。
+
+### 5. 遗留与注意
+
+- `Dps_ShowDacAlert()` 的提示框只验证了标志位与页码，**没有肉眼确认画面**（无按键，且自检在启动阶段跑，画面随后被覆盖）。
+- 稳态运行中（已合闸）PID 任务的 DAC 写失败仍只在下次变化时重试，会**保持上一次的 DAC 值**；有 OVP/OCP 兜底，但没有单独报错。若后续要做，可在 PID 任务里连续失败 N 次后走保护关机。
+- 合闸失败后用户点 SET/编码器清提示，再次长按 SET 会重新尝试写 DAC。
 
