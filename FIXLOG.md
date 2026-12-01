@@ -25,6 +25,7 @@
 | P0-04 | 参数加载后不做范围/NaN 校验 | UserDefineManage（参数持久化） | 已修复·已上板验证（20 组非法值全回默认，20 组合法值零误修） | 2026-12-01 ~ 12-02 |
 | P0-05 | 全工程无 IWDG / WWDG 看门狗 | 系统 / 任务调度 | 已修复·已上板验证（挂起 SensorTask 后 1.5 s 复位；4 分钟老化 0 复位） | 2026-12-02 |
 | P0-07 | InitTask 初始化失败即死循环，无法降级/恢复 | 系统 / InitTask | 已修复·已上板验证（分级/降级/重试恢复/按键回 bootloader 四路径） | 2026-12-02 |
+| HOTFIX-01 | bootloader「配置文件」自检永远失败 + GUI 无文字/图片 | 参数持久化 / Bootloader / 外部 Flash 资源 | 已修复·已上板验证（启动 9.39 s → 0.78 s，50 个资源文件回灌） | 2026-12-02 |
 
 ---
 
@@ -1377,3 +1378,57 @@ FreeRTOS 只保证"调度器还在切任务"，不保证"每个任务都在推�
 - 错误页只在"按住按键"时才复位；没有自动复位（避免现场误以为设备坏了又在重启）。
 - `Init_WarnFlags` 置位后没有清除点，要保持到复位；其它 APP 页面暂时不显示 `!`，也看不到具体是哪一项降级——诊断页尚未展开这 5 位。
 - 真实拔线（INA226 / TMP102 / 外部 Flash 接触不良）没有物理操作条件，用探针在代码里等价注入；按键按住同样是探针注入（`|| 1`），按下 1.5 s 的判定逻辑本身是真跑过的。
+
+---
+
+## HOTFIX-01 bootloader「配置文件」自检永远失败 + GUI 无文字/图片
+
+- **日期**：2026-12-02
+- **分支 / 提交**：fix/roadmap（本次提交）
+- **触发**：用户现场反馈 m02584 ——"每次启动 bootloader 都显示「应用配置」不通过；进主程序后文字、图片都不显示，但没死机"。原 P0 路线图暂停，先修现场。
+
+### 1. 现象
+
+| 现象 | 细节 |
+|---|---|
+| 开机慢 | bootloader 自检表里「配置文件」红字失败 → 8 秒倒计时后才跳应用（正常应直接跳） |
+| GUI 空白 | 应用能进、页面能切、串口协议正常，但所有汉字、数字、图标、波形缩略图都画不出来 |
+
+### 2. 根因（两个独立问题叠在一起）
+
+**A. 设备里烧的 bootloader 是旧版本，要求 `0:/uparam.ck`**
+
+用 `openocd -c 'dump_image ... 0x08000000 0xC000'` 把在跑的 bootloader 读出来（`build/tools/dump/boot.bin`，49152 B），`strings` 里有 `0:/uparam.ck`、`0:/uparam.bak`、`0:/uparam.bkc` 三个字符串；而仓库源码/构建产物（`build/Release/Bootloader/XM_Power_Kit_Boot.hex` → bin 44020 B）只有 `0:/uparam.bin`。旧版对参数文件有 CRC 旁文件校验，P0-03 之后应用只写 `0:/uparam.a` / `0:/uparam.b` 并把裸 `0:/uparam.bin` 删掉，所以这项**每次必然失败**。
+
+**B. `0:/font` 与 `0:/images` 下的资源被清空**
+
+用 `build/tools/pmtool.py` 逐个探测：`0:/font/bootloader/boot.bin` 在（`42 46 4e 54` = "BFNT"）、`0:/uparam.a` / `0:/uparam.b` 在，但 `0:/font/yahei16x16.bin`、`0:/font/ui_text.bin`、`0:/font/ui_title.bin`、`0:/images/wave1_212x57.bin` 全部读不到 → 卷被重新格式化过。触发点是 `Boot_Fs_Mount()` 失败即无条件 `Boot_Fs_Format()`（`Bootloader/boot_main.c:258-266`），而 `Boot_Storage_Provision()`（`Bootloader/boot_storage.c:43`）只补 4 个目录 + `boot.bin` + `uparam.bin`，应用要的 21 个字库与 29 张图片一个都不补。字模/位图读不到，GUI 就什么都不画——所以"没死机但没字"。
+
+### 3. 改动
+
+1. **应用侧加 bootloader 兼容镜像**（`UserCode/Manager/UserDefineManage.c`）
+   - 新增 `param_write_mirror()`（`:363`）：把裸 248 字节负载写成 `0:/uparam.bin`，无头无 CRC，失败不影响双槽结果。
+   - 新增 `param_mirror_sync()`（`:380`）：启动时**按内容**（不是只看 fsize）核对镜像，不一致就重写——bootloader 可能刚用编译期默认值创建过它。
+   - `param_store()`（`:478`）：槽写成功后同步镜像，保证每次参数落盘 bootloader 都能读到最新值。
+   - 迁移分支不再 `f_unlink("0:/uparam.bin")`：它现在是有意保留的 bootloader 读取源。
+2. **重烧仓库版 bootloader**：先 `dump_image` 备份旧镜像（`build/tools/dump/boot.bin`）与 OTA 状态区（`build/tools/dump/state.bin`，`0x0800C000` 16 KB），再 `program boot_repo.bin 0x08000000 verify`。
+3. **资源回灌**：新脚本 `build/tools/upload_assets.py`（build/ 下，不入库）按 `font.c` / `ui_fonts.c` / `images.c` 里的路径清单，把 `图片与字体/` 下的同名 bin 用 `CMD_FS_WRITE(0x22)` 分块（`FS_CHUNK_MAX = 432` B）上传并**逐文件全量回读比对**：50 个文件、674656 字节、约 150 s（≈4.7 KB/s）。
+
+### 4. 上板验证（COM3 + OpenOCD）
+
+| 检查 | 修复前 | 修复后 |
+|---|---|---|
+| 复位到应用应答 `CMD_SYS_INFO` 的时间 | 9.39 s（8 s 倒计时 + 启动） | **0.78 s**（自检全绿直跳） |
+| `0:/uparam.bin` | 不存在 | 存在，前 16 B = `00 00 00 00 00 00 40 41 14 2e cc c2 33 83 7e 45`（12.0 / −102.09 / 4072.2） |
+| 资源文件 | 0:/font、0:/images 下应用资源全缺 | 50/50 上传成功、回读逐字节一致（`0:/font/ui_text.bin` 64000 B、`0:/images/wave14_212x57.bin` 24168 B 等） |
+| 镜像自愈 | — | 删掉 `0:/uparam.bin` 后重启：bootloader 用默认值重建 → 应用启动后 `param_mirror_sync` 按内容改写成双槽真实值（注入 11.5 后实测镜像 = 11.5） |
+| 参数链路 | — | `CMD_PARAM_SET` 写 `DPS_Voltage_Factor` 11.5 → 镜像同步 11.5、其他槽保持 12.0；再改回 12.0 正常 |
+
+构建：FLASH 177816 B（38.76%）、RAM 73784 B（56.29%）。
+
+### 5. 取舍与遗留
+
+- **没有改 bootloader 源码**：本次只把仓库已有版本烧回去。根因 A 本质是"设备上的 bootloader 与仓库源码不是同一份"，重烧即可；仓库版本只 `f_stat("0:/uparam.bin")`，配合应用镜像就能通过。
+- **自动格式化仍在**（P0-08 未做）：`Boot_Fs_Mount()` 失败仍会无条件格式化整卷，格式化会再次清空这 674 KB 资源且设备自身无法恢复（必须靠上位机重新上传）。建议 P0-08 改成"只在卷签名无效时才格式化 / 需要按键确认"，并把"应用字库缺失"纳入 bootloader 自检项。
+- 上传速度受协议限制（432 B/帧、逐帧应答，≈4.7 KB/s），全量回灌约 2.5 分钟；恢复出厂时建议先用 `V7上位机` 的批量文件功能。
+- 设备上现在的 bootloader 版本与仓库一致，但**其它机器若还烧着旧版 bootloader，会出现同样的"配置文件永远失败"**——发布时务必成对升级 bootloader 与应用（版本串 `STM32F407VE.261120.Rel.0015`）。

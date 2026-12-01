@@ -355,6 +355,51 @@ static bool param_write_slot(uint8_t slot, const uint8_t *payload, uint32_t seq)
 }
 
 /**
+ * @brief  写 bootloader 兼容镜像 0:/uparam.bin（裸 248 字节，无头无 CRC）
+ * @note   bootloader 的自检项「配置文件」、开机屏幕方向/反色/亮度参数仍然只读这个文件
+ *         （Bootloader/boot_selftest.c:138、Bootloader/boot_storage.c:100）。
+ *         A/B 双槽才是权威数据；镜像写失败不影响本次保存结果，也不回滚已写好的槽。
+ */
+static void param_write_mirror(const uint8_t *payload)
+{
+    FIL  fil;
+    UINT bw = 0U;
+
+    if (f_open(&fil, PARAM_PATH, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) {
+        return;
+    }
+    if ((f_write(&fil, payload, PARAM_TOTAL_BYTES, &bw) != FR_OK) || (bw != PARAM_TOTAL_BYTES)) {
+        (void) f_close(&fil);
+        return;
+    }
+    (void) f_close(&fil);
+}
+
+/* 镜像丢失、长度不对或内容与权威负载不一致时补写一次
+   （启动时 bootloader 可能刚用编译期默认值创建过它，所以不能只看长度） */
+static void param_mirror_sync(const uint8_t *payload)
+{
+    FILINFO info;
+    FIL     fil;
+    UINT    br = 0U;
+    bool    same = false;
+
+    if ((f_stat(PARAM_PATH, &info) == FR_OK) && (info.fsize == (FSIZE_t)PARAM_TOTAL_BYTES)) {
+        if (f_open(&fil, PARAM_PATH, FA_READ | FA_OPEN_EXISTING) == FR_OK) {
+            if ((f_read(&fil, s_param_scratch, PARAM_TOTAL_BYTES, &br) == FR_OK) &&
+                (br == PARAM_TOTAL_BYTES)) {
+                same = (memcmp(s_param_scratch, payload, PARAM_TOTAL_BYTES) == 0);
+            }
+            (void) f_close(&fil);
+        }
+    }
+
+    if (!same) {
+        param_write_mirror(payload);
+    }
+}
+
+/**
  * @brief  选出一个有效槽并把负载读进 payload
  * @return 槽号（0/1），-1 = 两个槽都不可用
  */
@@ -456,7 +501,13 @@ static bool param_store(const uint8_t *payload)
         next_seq = 1U;
     }
 
-    return param_write_slot(target, payload, next_seq);
+    bool written = param_write_slot(target, payload, next_seq);
+
+    /* 槽写成功才更新兼容镜像：写失败时镜像仍是上一份有效数据 */
+    if (written) {
+        param_write_mirror(payload);
+    }
+    return written;
 }
 
 /* 按参数描述表把 UserParam 打包成 248 字节负载 */
@@ -653,6 +704,9 @@ static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
             /* 修复过就立刻写回干净值，否则每次上电都要重复修复一次 */
             param_pack_current(buffer);
             (void) param_store(buffer);
+        } else {
+            /* 镜像被删（格式化/上位机清理）时补一份，bootloader 自检才不会失败 */
+            param_mirror_sync(buffer);
         }
         vPortFree(buffer);
         return HAL_OK;
@@ -663,11 +717,9 @@ static HAL_StatusTypeDef UserParam_LoadAllValues_NoLock(void)
         /* 旧文件是裸 248B，没有任何校验，迁移前先过一遍校验表 */
         (void) param_validate();
         param_pack_current(buffer);
-        if (param_store(buffer)) {
-            /* 迁移成功就把旧文件删掉：留着它会在两个槽都损坏时悄悄复活旧数据，
-               让损坏变得不可见 */
-            (void) f_unlink(PARAM_PATH);
-        }
+        /* param_store 会把同一份负载同步成 0:/uparam.bin 兼容镜像，旧文件不再单独删除：
+           它现在是有意保留的 bootloader 读取源，内容与双槽保持一致 */
+        (void) param_store(buffer);
         vPortFree(buffer);
         return HAL_OK;
     }

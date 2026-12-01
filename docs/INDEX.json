@@ -12,7 +12,7 @@
   "component_docs": 70,
   "overview_docs": 6,
   "documented_functions": "见 groups[].functions（组件文档函数表条目数）；functions 为按名反查定义位置的完整索引",
-  "constraints_total": 429,
+  "constraints_total": 430,
   "constraints_by_file": {
    "_constraints_bootloader": {
     "bullets": 44,
@@ -47,12 +47,12 @@
     "table_rows": 0
    },
    "_constraints_system": {
-    "bullets": 34,
+    "bullets": 35,
     "table_rows": 0
    }
   },
   "constraints_usage": "constraints_by_file[x].bullets + table_rows = 带 文件:行号 引用的条目数；两种格式只是排版差异。",
-  "functions_lookup_entries": 794
+  "functions_lookup_entries": 796
  },
  "groups": {
   "Bootloader": [
@@ -2752,52 +2752,52 @@
      {
       "name": "UserParam_LoadAllValues",
       "static": false,
-      "loc": "UserDefineManage.c:815"
+      "loc": "UserDefineManage.c:867"
      },
      {
       "name": "UserParam_UpdateSingle",
       "static": false,
-      "loc": "UserDefineManage.c:823"
+      "loc": "UserDefineManage.c:875"
      },
      {
       "name": "UserParam_ResetToDefault",
       "static": false,
-      "loc": "UserDefineManage.c:831"
+      "loc": "UserDefineManage.c:883"
      },
      {
       "name": "UserParam_SaveAllValues",
       "static": false,
-      "loc": "UserDefineManage.c:839"
+      "loc": "UserDefineManage.c:891"
      },
      {
       "name": "UserParam_ResetCalibrationDefaults",
       "static": false,
-      "loc": "UserDefineManage.c:865"
+      "loc": "UserDefineManage.c:917"
      },
      {
       "name": "UserParam_ResetAllDefaults",
       "static": false,
-      "loc": "UserDefineManage.c:871"
+      "loc": "UserDefineManage.c:923"
      },
      {
       "name": "UserParam_IsDefault",
       "static": false,
-      "loc": "UserDefineManage.c:877"
+      "loc": "UserDefineManage.c:929"
      },
      {
       "name": "Process_Default_Data",
       "static": false,
-      "loc": "UserDefineManage.c:761"
+      "loc": "UserDefineManage.c:813"
      },
      {
       "name": "Process_Current_Data",
       "static": false,
-      "loc": "UserDefineManage.c:884"
+      "loc": "UserDefineManage.c:936"
      },
      {
       "name": "Write_Current_Data",
       "static": false,
-      "loc": "UserDefineManage.c:892"
+      "loc": "UserDefineManage.c:944"
      },
      {
       "name": "Param_MutexInit",
@@ -2817,37 +2817,47 @@
      {
       "name": "UserParam_LoadAllValues_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:637"
+      "loc": "UserDefineManage.c:688"
      },
      {
       "name": "UserParam_UpdateSingle_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:685"
+      "loc": "UserDefineManage.c:737"
      },
      {
       "name": "UserParam_ResetToDefault_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:718"
+      "loc": "UserDefineManage.c:770"
      },
      {
       "name": "UserParam_SaveAllValues_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:740"
+      "loc": "UserDefineManage.c:792"
      },
      {
       "name": "Process_Current_Data_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:779"
+      "loc": "UserDefineManage.c:831"
      },
      {
       "name": "Write_Current_Data_NoLock",
       "static": true,
-      "loc": "UserDefineManage.c:792"
+      "loc": "UserDefineManage.c:844"
      },
      {
       "name": "Param_RestoreRange",
       "static": true,
-      "loc": "UserDefineManage.c:848"
+      "loc": "UserDefineManage.c:900"
+     },
+     {
+      "name": "param_write_mirror",
+      "static": true,
+      "loc": "UserDefineManage.c:363"
+     },
+     {
+      "name": "param_mirror_sync",
+      "static": true,
+      "loc": "UserDefineManage.c:380"
      }
     ],
     "kind": "component"
@@ -3789,27 +3799,27 @@
      {
       "name": "Init_Periph_Once",
       "static": true,
-      "loc": "InitTask.c:134"
+      "loc": "InitTask.c:133"
      },
      {
       "name": "Init_Storage",
       "static": true,
-      "loc": "InitTask.c:150"
+      "loc": "InitTask.c:149"
      },
      {
       "name": "Init_Devices",
       "static": true,
-      "loc": "InitTask.c:176"
+      "loc": "InitTask.c:175"
      },
      {
       "name": "Init_Draw_Status",
       "static": true,
-      "loc": "InitTask.c:252"
+      "loc": "InitTask.c:251"
      },
      {
       "name": "Init_Fatal_Wait",
       "static": true,
-      "loc": "InitTask.c:299"
+      "loc": "InitTask.c:298"
      }
     ],
     "kind": "component"
@@ -4762,11 +4772,11 @@
   "INA226_ReadPower": "INA226_Driver.c:162",
   "INA226_ReadRegister": "INA226_Driver.c:194",
   "INA226_ReadShuntVoltage": "INA226_Driver.c:130",
-  "Init_Devices": "InitTask.c:176",
-  "Init_Draw_Status": "InitTask.c:252",
-  "Init_Fatal_Wait": "InitTask.c:299",
-  "Init_Periph_Once": "InitTask.c:134",
-  "Init_Storage": "InitTask.c:150",
+  "Init_Devices": "InitTask.c:175",
+  "Init_Draw_Status": "InitTask.c:251",
+  "Init_Fatal_Wait": "InitTask.c:298",
+  "Init_Periph_Once": "InitTask.c:133",
+  "Init_Storage": "InitTask.c:149",
   "JetBrainsMono10x14": "font.c:574",
   "JetBrainsMono14x18": "font.c:147",
   "JetBrainsMono16x22": "font.c:73",
@@ -4814,12 +4824,12 @@
   "PWM_SetDuty": "SwitchManager.c:12",
   "PWM_SetFanDuty": "SwitchManager.c:54",
   "Param_Lock": "UserDefineManage.c:194",
-  "Param_RestoreRange": "UserDefineManage.c:848",
+  "Param_RestoreRange": "UserDefineManage.c:900",
   "Param_Unlock": "UserDefineManage.c:199",
   "PrintINA226Data": "INA226_Driver.c:211",
-  "Process_Current_Data": "UserDefineManage.c:884",
-  "Process_Current_Data_NoLock": "UserDefineManage.c:779",
-  "Process_Default_Data": "UserDefineManage.c:761",
+  "Process_Current_Data": "UserDefineManage.c:936",
+  "Process_Current_Data_NoLock": "UserDefineManage.c:831",
+  "Process_Default_Data": "UserDefineManage.c:813",
   "Quadratic_Interpolation": "fft.c:119",
   "Refresh_Curerrent": "APP/DmmCoreTask.c:623",
   "Refresh_DSO_Waveform": "DsoCoreTask.c:490",
@@ -4907,18 +4917,18 @@
   "UpdateLableValues": "DpsCoreTask.c:1205",
   "UpdateStatusBarInfo": "DpsCoreTask.c:1183",
   "UsageFault_Handler": "boot_it.c:72",
-  "UserParam_GetRepairCount": "UserDefineManage.c:627",
-  "UserParam_IsDefault": "UserDefineManage.c:877",
-  "UserParam_LoadAllValues": "UserDefineManage.c:815",
-  "UserParam_LoadAllValues_NoLock": "UserDefineManage.c:637",
-  "UserParam_ResetAllDefaults": "UserDefineManage.c:871",
-  "UserParam_ResetCalibrationDefaults": "UserDefineManage.c:865",
-  "UserParam_ResetToDefault": "UserDefineManage.c:831",
-  "UserParam_ResetToDefault_NoLock": "UserDefineManage.c:718",
-  "UserParam_SaveAllValues": "UserDefineManage.c:839",
-  "UserParam_SaveAllValues_NoLock": "UserDefineManage.c:740",
-  "UserParam_UpdateSingle": "UserDefineManage.c:823",
-  "UserParam_UpdateSingle_NoLock": "UserDefineManage.c:685",
+  "UserParam_GetRepairCount": "UserDefineManage.c:678",
+  "UserParam_IsDefault": "UserDefineManage.c:929",
+  "UserParam_LoadAllValues": "UserDefineManage.c:867",
+  "UserParam_LoadAllValues_NoLock": "UserDefineManage.c:688",
+  "UserParam_ResetAllDefaults": "UserDefineManage.c:923",
+  "UserParam_ResetCalibrationDefaults": "UserDefineManage.c:917",
+  "UserParam_ResetToDefault": "UserDefineManage.c:883",
+  "UserParam_ResetToDefault_NoLock": "UserDefineManage.c:770",
+  "UserParam_SaveAllValues": "UserDefineManage.c:891",
+  "UserParam_SaveAllValues_NoLock": "UserDefineManage.c:792",
+  "UserParam_UpdateSingle": "UserDefineManage.c:875",
+  "UserParam_UpdateSingle_NoLock": "UserDefineManage.c:737",
   "WakeUp": "SensorTask.c:157",
   "WaveGen_ApplyDacSwap": "wave_generator.c:642",
   "WaveGen_CommonInit": "wave_generator.c:73",
@@ -4937,8 +4947,8 @@
   "WaveGen_Square": "wave_generator.c:242",
   "WaveGen_Stop": "wave_generator.c:625",
   "WaveGen_UpStep": "wave_generator.c:325",
-  "Write_Current_Data": "UserDefineManage.c:892",
-  "Write_Current_Data_NoLock": "UserDefineManage.c:792",
+  "Write_Current_Data": "UserDefineManage.c:944",
+  "Write_Current_Data_NoLock": "UserDefineManage.c:844",
   "YPLXT18x18": "font.c:191",
   "about_draw": "gui_about.c:15",
   "about_on_enter": "gui_about.c:54",
@@ -5133,17 +5143,17 @@
   "p_wr16": "UserDefineManage.c:245",
   "p_wr32": "UserDefineManage.c:251",
   "panic_wait": "boot_it.c:14",
-  "param_apply_payload": "UserDefineManage.c:473",
+  "param_apply_payload": "UserDefineManage.c:524",
   "param_crc32": "UserDefineManage.c:260",
-  "param_load_slot": "UserDefineManage.c:361",
-  "param_pack_current": "UserDefineManage.c:463",
-  "param_read_legacy": "UserDefineManage.c:391",
-  "param_read_payload": "UserDefineManage.c:421",
+  "param_load_slot": "UserDefineManage.c:406",
+  "param_pack_current": "UserDefineManage.c:514",
+  "param_read_legacy": "UserDefineManage.c:436",
+  "param_read_payload": "UserDefineManage.c:466",
   "param_read_slot": "UserDefineManage.c:281",
-  "param_rule_value": "UserDefineManage.c:557",
+  "param_rule_value": "UserDefineManage.c:608",
   "param_select_handler": "APP/AwgTask.c:540",
-  "param_store": "UserDefineManage.c:433",
-  "param_validate": "UserDefineManage.c:577",
+  "param_store": "UserDefineManage.c:478",
+  "param_validate": "UserDefineManage.c:628",
   "param_write_slot": "UserDefineManage.c:314",
   "pd_apply": "APP/PdTask.c:354",
   "pd_draw_badges": "APP/PdTask.c:107",
@@ -5252,6 +5262,8 @@
   "Wdt_Kick": "WdtTask.c:293",
   "Wdt_GetFeedCount": "WdtTask.c:301",
   "Wdt_GetHungId": "WdtTask.c:305",
-  "Wdt_GetLastBootHungId": "WdtTask.c:309"
+  "Wdt_GetLastBootHungId": "WdtTask.c:309",
+  "param_write_mirror": "UserDefineManage.c:363",
+  "param_mirror_sync": "UserDefineManage.c:380"
  }
 }

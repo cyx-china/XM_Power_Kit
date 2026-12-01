@@ -15,7 +15,7 @@
    风扇两个温度倒挂时两者一起回默认。**修复不是 clamp 而是整项回默认值**——夹到边界仍是错值。
    新增参数若要参与校验，必须在 `param_rules[]` 里按枚举 id 补一条；边界围着默认值放宽。
    修复计数在诊断页「参数」行以 `!N` 显示，排障时先看它：它非 0 说明磁盘/上位机给过非法值。
-5. **负载格式固定**：62 × 4 = 248 字节、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:462` `param_pack_current`、`:472` `param_apply_payload`）。磁盘上每份负载外面还有 16 字节头（布局见 `docs/UserCode/Manager/UserDefineManage.md` 4.0 节）：`0:/uparam.a` / `0:/uparam.b` 双槽，写非当前槽 + 回读校验，掉电最多丢最后一次修改。上位机协议 `CMD_PARAM_SET` 仍然只发 248 字节裸负载，长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:132`）。
+5. **负载格式固定**：62 × 4 = 248 字节、小端、`int16_t`/`uint16_t` 只占低 2 字节高 2 字节恒 0（`UserDefineManage.c:514` `param_pack_current`、`:524` `param_apply_payload`）。磁盘上每份负载外面还有 16 字节头（布局见 `docs/UserCode/Manager/UserDefineManage.md` 4.0 节）：`0:/uparam.a` / `0:/uparam.b` 双槽，写非当前槽 + 回读校验，掉电最多丢最后一次修改。上位机协议 `CMD_PARAM_SET` 仍然只发 248 字节裸负载，长度严格等于 248（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:132`）。
 6. **新增参数只能追加到末尾**：加载时只覆盖 `br/4` 项，其余保留默认值（`UserDefineManage.c:243`–`280`）。中间插入 = 旧文件被误读。
 7. **"恢复校准参数"的边界写死为 `DMM_Res_R2K`**（`UserDefineManage.c:178` `PARAM_LAST_CALIBRATION`）；新校准参数必须放在它之前。
 8. **参数模块禁用 `Flash_MutexHandle`**：`UserDefineManage.c:187`–`189` 明确说明 `diskio.c` 内部会获取非递归的 `Flash_Mutex`，外层再拿必然自锁；本模块走全局的 `FsGuard`（`UserDefineManage.c:193-201`，递归互斥量，见 docs/UserCode/Utils/fs_guard.md）。
@@ -62,3 +62,4 @@
 34. **初始化分三级，失败处理各不相同**（`UserCode/Task/InitTask.c:83` 起）：**致命**只有外部 Flash 与 FATFS（`Init_Storage`），失败时每 2 s 重试并在错误页轮询按键，按住 1.5 s 调 `NVIC_SystemReset()` 交还 bootloader；**可降级**是 INA226/TMP102/MCP4725×2/用户参数，只置 `Init_WarnFlags` 位（位定义 `UserTask.h:45`–`49`）后继续启动；**只做一次**是 LCD/风扇/按键/编码器。
 35. **应用绝不许自己格式化外部 Flash**：应用要 `0:/font` 下 17 个字库文件（`font.c:23` 起），bootloader 的 `Boot_Storage_Provision()`（`Bootloader/boot_storage.c:43`）只补目录与两个文件，格式化后 GUI 再也画不出字。错误页只能 `NVIC_SystemReset()` 把控制交回 bootloader 的 USB 维护模式。
 36. **初始化致命窗口里按键只能用 `Key_AnyPressed()`**（`Keys.c:21`，直接读 GPIO）：`InitTask` 优先级 `Realtime7` 且用 `HAL_Delay` 忙等，`IndevDetectTask` 的 `Key_Scan` 根本不跑，`KeyEventQueue` 里不会有事件；反过来正常业务不要用 `Key_AnyPressed`（无消抖、不分键）。
+37. **`0:/uparam.bin` 是 bootloader 的硬依赖，不能删也不能只写长度**：bootloader 自检「配置文件」只看它是否存在（`Bootloader/boot_selftest.c:138`），开机屏幕方向/反色/亮度也只从它读（`Bootloader/boot_storage.c:100`）。应用侧 `param_store`（`UserDefineManage.c:478`）每次写槽成功后必须用同一份负载覆写镜像（`param_write_mirror` `UserDefineManage.c:363`），启动时 `param_mirror_sync`（`UserDefineManage.c:380`）**按内容**核对（bootloader 可能刚用编译期默认值建过它，只看 fsize 会漏）；镜像与双槽不一致时以双槽为准。删掉镜像的后果：每次开机 bootloader 自检失败 → 8 秒倒计时后才进应用。
