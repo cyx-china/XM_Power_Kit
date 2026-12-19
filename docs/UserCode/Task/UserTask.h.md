@@ -12,8 +12,8 @@
 
 | 符号 | 位置 | 说明 |
 |---|---|---|
-| `SYS_VERSION_CODE` | `UserTask.h:35` | `"STM32F407VE.261120.Rel.0015"`；OTA 用它和 bootloader 记录的版本比对（`OtaService.c:232`） |
-| `VERSION_STR` | `UserTask.h:36` | `"Rel.0015"` 给人看的短版本 |
+| `SYS_VERSION_CODE` | `UserTask.h:35` | `"STM32F407VE.261219.Rel.0016"`；OTA 用它和 bootloader 记录的版本比对（`OtaService.c:232`） |
+| `VERSION_STR` | `UserTask.h:36` | `"Rel.0016"` 给人看的短版本 |
 | `Sys_Version[30]` | `UserTask.h:38`（定义 `main.c:45`） | 运行期版本串，初始化为 `SYS_VERSION_CODE` |
 
 ## 三、目录：类型

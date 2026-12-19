@@ -1,6 +1,6 @@
 # XM_POWER KIT 架构总览
 
-> 交接用总览文档。版本 Rel.0015（`STM32F407VE.261120.Rel.0015`），核对提交 `bd51f29`。
+> 交接用总览文档。版本 Rel.0016（`STM32F407VE.261219.Rel.0016`），架构基线 `bd51f29`（Rel.0015），P0 修复说明见 FIXLOG。
 > 组件级细节见 [docs/UserCode/](../docs/UserCode/) 与 [docs/Bootloader/](Bootloader/_OVERVIEW.md)。
 
 ## 一、这是什么

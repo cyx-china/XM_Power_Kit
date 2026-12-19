@@ -5,7 +5,7 @@ XM_POWER KIT
 
 - 项目地址：https://oshwhub.com/cyxsnbb666/xm_power_kit_v7
 - 本人博客：https://xuemeng.work
-- 当前版本：**Rel.0015**（`STM32F407VE.261120.Rel.0015`）
+- 当前版本：**Rel.0016**（`STM32F407VE.261219.Rel.0016`）
 
 硬件平台：STM32F407VE + W25Q256/W25Q128 外部 Flash（FATFS 挂载为 `0:`）+ ST7789 320×240 屏，
 FreeRTOS，界面为自研图形库（已移除 LVGL），带 bootloader 与 OTA。
