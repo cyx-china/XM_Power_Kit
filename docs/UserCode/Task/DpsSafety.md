@@ -4,7 +4,7 @@
 
 ## 一、总作用
 
-它是数控电源的**硬保护判定层**：由 1ms 的 PID 任务每周期喂入实测值、目标值和 CV/CC 状态，判定 OVP / OCP / SCP 三路故障。
+它是数控电源的**硬保护判定层**：由 1ms 的 PID 任务每周期喂入实测值、目标值和输出开关状态，判定 OVP / OCP / SCP 三路故障。
 它只做"判定"和"锁存故障码"，**不做任何界面与 I2C 动作**；切断主电源、泄放、弹提示都由调用方（`Start_PIDTask` + DpsCoreTask 主循环）完成。
 三层保护里它位于最外层：`PID.c` 的软回退（`max(0.2V, 5%)`）负责"先自己救回来"，只有救不回来才由这里硬切断。
 
@@ -29,7 +29,7 @@
 | `DpsSafety_Disarm` | 函数 | `DpsSafety.h:56` | 清计时与目标快照、退出回落态，**保留**故障锁存 |
 | `DpsSafety_ClearFault` | 函数 | `DpsSafety.h:57` | 用户确认后清故障，等同 `Reset` |
 | `DpsSafety_SetScanMode` | 函数 | `DpsSafety.h:58` | 诊断扫描期间 OVP/OCP 阈值放宽 1.5 倍、关闭 SCP，**扫描结束必须置 false** |
-| `DpsSafety_Update` | 函数 | `DpsSafety.h:70` | 1ms 一次的保护判定，参数：实测电压/实测电流/目标电压/目标电流/是否 CC/输出是否开启 |
+| `DpsSafety_Update` | 函数 | `DpsSafety.h:76` | 1ms 一次的保护判定，参数：实测电压/实测电流/目标电压/目标电流/输出是否开启（**不再接收 CC 状态**） |
 | `DpsSafety_GetFault` | 函数 | `DpsSafety.h:74` | 读锁存的故障码 |
 | `DpsSafety_CodeText` | 函数 | `DpsSafety.h:75` | 故障码 → `"OVP"`/`"OCP"`/`"SCP"`/`"---"`（只返回静态字符串，界面直接画） |
 
@@ -49,7 +49,7 @@
 | `void DpsSafety_ClearFault(void)` | `DpsSafety.c:114` | 直接调用 `DpsSafety_Reset()` |
 | `DpsFault_t DpsSafety_GetFault(void)` | `DpsSafety.c:119` | 返回 `s_fault` |
 | `const char *DpsSafety_CodeText(DpsFault_t fault)` | `DpsSafety.c:124` | `switch` 映射为 3 字母缩写，默认 `"---"` |
-| `DpsFault_t DpsSafety_Update(float voltage, float current, float target_voltage, float target_current, bool cc_mode, bool output_on)` | `DpsSafety.c:134` | 主判定：输出关 → `Disarm` 后返回锁存；扫描模式 → 清计时返回；已跳闸 → 返回锁存；否则更新快照/静默期，然后按 OVP → OCP → SCP 顺序依次判，任一成立即写 `s_fault` 并立即返回 |
+| `DpsFault_t DpsSafety_Update(float voltage, float current, float target_voltage, float target_current, bool output_on)` | `DpsSafety.c:134` | 主判定：输出关 → `Disarm` 后返回锁存；扫描模式 → 清计时返回；已跳闸 → 返回锁存；否则更新快照/静默期，然后按 OVP → OCP → SCP 顺序依次判，任一成立即写 `s_fault` 并立即返回 |
 
 ### 判定顺序与数值（1ms 一次，全部用 `osKernelGetTickCount()` 计时）
 
@@ -57,7 +57,7 @@
 |---|---|---|---|
 | OVP | `目标电压 + max(0.4V, 8%)`；回落态取 `max(正常限值, 过程最低电压 + max(0.5V, 5%))` | 30ms | `s_fault = DPS_FAULT_OVP` |
 | OCP | `目标电流 + max(0.3A, 10%)` | 100ms | `s_fault = DPS_FAULT_OCP` |
-| SCP | `cc_mode && 电压 < 0.9V` | 300ms（还须过 800ms 静默期） | `s_fault = DPS_FAULT_SCP` |
+| SCP | `目标电压 > 0.9V && 电压 < 0.9V`（不依赖 CC 状态） | 300ms（还须过 800ms 静默期） | `s_fault = DPS_FAULT_SCP` |
 
 举例：36V/5A 满载时 OVP 限值 36+2.88=38.88V，OCP 限值 5+0.5=5.5A；1V/0.1A 时 OVP 限值 1.4V、OCP 限值 0.4A。
 
@@ -82,7 +82,7 @@
 - **OVP 硬阈值 `max(0.4V, 8%)` 必须严格大于 PID 软回退 `max(0.2V, 5%)`**（`DpsSafety.h:17`、`PID.c:51-53`）。两组余量是**几何上**的包含关系：0.4V > 0.2V、8% > 5%，任何一侧单独调大都可能让"软回退"变成"硬切断"。
 - **OCP 相对余量 10% 必须盖住 CC 的进入阈值**：CC 进入阈值 = `目标电流 + 0.05A`（`PID.c:154`），5A 时比目标高 1%；OCP 在 10% 之外才动，留出 9% 的调节余量。若把 `hysteresis_A` 调到接近 10%，OCP 会在正常限流时误跳。
 - **OVP 判据用 `Voltage_PID`（α=0.2 快速滤波）而非显示值**：α=0.02 的显示值滞后约 50 个采样（≈43ms），用它会吃掉 30ms 防抖的全部余量。
-- **SCP 依赖 `cc_mode`（即 `PowerMode`）**：只有"正在限流"且电压塌到 0.9V 以下才算短路。若把 SCP 判据改成只看电压，空载关闭后再开、或目标电压设成 1V 以下会被误判。
+- **SCP 不能依赖 `cc_mode`（即 `PowerMode`）**：外部电源芯片 LM5176 在短路时进入打嗝限流，平均电流远低于目标电流（设定 2A 时实测量级 0.47A），PID 到不了 CC 进入阈值（目标 + 0.05A），即使瞬间进入 CC 也会在 100ms 退出防抖里退回 CV，导致 `cc_mode && V<0.9V` 凑不满 300ms、短路保护失效。现判据为"目标电压 > 0.9V 且实测电压 < 0.9V 持续 300ms"，开启/改设定的 800ms 静默期已覆盖容性负载充电；目标电压被 `MIN_OUTPUT_VOLTAGE=1.0f` 钳在门限之上，代码另加了 `target_voltage > DPS_SCP_VOLTAGE_V` 守卫，未来若放宽最低输出电压需重新评估。
 
 ### 时序
 
@@ -101,5 +101,5 @@
 ## 六、待确认
 
 - `DpsSafety.h:19-21` 描述"下调设定电压后电压只能靠负载或漏电慢慢回落"，前提是硬件没有泄放电阻；该硬件事实需与原理图核对。
-- `DPS_SCP_VOLTAGE_V = 0.9f` 是绝对门限，不随目标电压缩放：目标设 1.0V 时，正常轻载输出 1.0V 不会误判；但目标设 0.95V 若可行（当前 `MIN_OUTPUT_VOLTAGE = 1.0` 挡住），就会立刻满足 SCP 的电压条件——**SCP 判据隐含"目标电压必须 > 0.9V"**，与 `MIN_OUTPUT_VOLTAGE` 的耦合是隐式的，未在代码中注释。
+- `DPS_SCP_VOLTAGE_V = 0.9f` 是绝对门限，不随目标电压缩放：目标设 1.0V 时，正常轻载输出 1.0V 不会误判；当前 `MIN_OUTPUT_VOLTAGE = 1.0` 保证目标电压恒大于门限，且代码显式增加了 `target_voltage > DPS_SCP_VOLTAGE_V` 条件——**若将来下调 MIN_OUTPUT_VOLTAGE，低于 0.9V 的档位会关闭 SCP（而不是误触发）**。
 - `DpsSafety_Update` 在输出关闭时会调用 `DpsSafety_Disarm()` 并返回锁存值；而 `Start_PIDTask` 只在 `IsPowerOn == true` 时调用它，所以这条分支实际上只在 `IsPowerOn` 被其他任务（校准）置位的竞态窗口里生效，属防御性代码。

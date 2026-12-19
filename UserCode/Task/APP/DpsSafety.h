@@ -12,7 +12,9 @@
   * 阈值全部写死（不占用户参数），三档判据都带毫秒级防抖，避免负载阶跃误触发：
   *   OVP: 实测电压 > 目标 + max(0.4V, 8%)，持续 30ms
   *   OCP: 实测电流 > 目标 + max(0.3A, 10%)，持续 100ms
-  *   SCP: 处于恒流（限流）状态且实测电压 < 0.9V，持续 300ms
+ *   SCP: 目标电压 > 0.9V 时，实测电压 < 0.9V 持续 300ms
+ *        （不再要求处于 CC 状态：外部电源芯片在短路时会打嗝限流，电流可能
+ *         永远到不了 CC 进入阈值，但输出电压会一直塌在 0.9V 以下）
   *
   * 硬阈值必须高于控制层 PID 的过压回退余量 max(0.2V, 5%)，否则正常回调就会被误切断。
  *
@@ -73,7 +75,7 @@ void DpsSafety_SetScanMode(bool on);        /* 诊断扫描：OVP/OCP 阈值放�
  */
 DpsFault_t DpsSafety_Update(float voltage, float current,
                             float target_voltage, float target_current,
-                            bool cc_mode, bool output_on);
+                            bool output_on);
 
 DpsFault_t DpsSafety_GetFault(void);        /* 读取锁存的故障码 */
 const char *DpsSafety_CodeText(DpsFault_t fault);   /* "OVP"/"OCP"/"SCP"/"---" */

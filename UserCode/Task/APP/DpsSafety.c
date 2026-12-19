@@ -133,7 +133,7 @@ const char *DpsSafety_CodeText(DpsFault_t fault)
 
 DpsFault_t DpsSafety_Update(float voltage, float current,
                             float target_voltage, float target_current,
-                            bool cc_mode, bool output_on)
+                            bool output_on)
 {
     uint32_t now;
     float    normal_margin;
@@ -221,9 +221,18 @@ DpsFault_t DpsSafety_Update(float voltage, float current,
         return s_fault;
     }
 
-    /* ---------- SCP：限流状态 + 电压 < 0.9V 持续 300ms ---------- */
-    if (!s_scan_mode && ((int32_t) (now - s_scp_arm_tick) >= 0)) {
-        cond_track(cc_mode && (voltage < DPS_SCP_VOLTAGE_V), now, &s_scp_active, &s_scp_since);
+    /* ---------- SCP：电压 < 0.9V 持续 300ms ----------
+       不能用 cc_mode 作为前置条件：外部电源芯片（LM5176）在短路/过流时会
+       打嗝限流，电流平均值远低于目标电流（实测设定 2A 时只有约 0.47A），
+       PID 达不到 CC 进入阈值（目标 + 0.05A），而且一旦短暂进入 CC，
+       打嗝的断电间隙又会让 CC 的 100ms 退出计数清零/退出，
+       结果 "cc_mode && V<0.9V" 永远凑不满 300ms，短路保护失效。
+       目标电压被 MIN_OUTPUT_VOLTAGE(1.0V) 钳在 0.9V 以上，正常输出不可能
+       长期低于 0.9V；开输出/改设定后的 800ms 静默期已覆盖容性负载充电，
+       因此只按"目标电压高于门限 + 实测电压低于门限 + 持续时间"判定。 */
+    if (!s_scan_mode && ((int32_t) (now - s_scp_arm_tick) >= 0) &&
+        (target_voltage > DPS_SCP_VOLTAGE_V)) {
+        cond_track(voltage < DPS_SCP_VOLTAGE_V, now, &s_scp_active, &s_scp_since);
         if (s_scp_active && ((uint32_t) (now - s_scp_since) >= DPS_SCP_DELAY_MS)) {
             s_fault = DPS_FAULT_SCP;
             return s_fault;

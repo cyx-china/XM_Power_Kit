@@ -9,7 +9,7 @@
 - [ ] **软回退 1ms 内生效且无防抖**（直接拉回 `dac_floor` 并退 CC），硬切断要连续成立 30ms 才动 —— `Algorithm/PID.c:138-151`、`APP/DpsSafety.c:210-214`
 - [ ] **OCP 余量 `max(0.3A, 10%)` 必须盖住 CC 进入阈值 `目标 + 0.05A`** —— `APP/DpsSafety.h:35-36`、`Algorithm/PID.c:154`
 - [ ] **OVP/OCP 判据用 `Voltage_PID/Current_PID`（α=0.2）**，不能用显示值（α=0.02，滞后约 43ms，会吃掉 30ms 防抖）—— `APP/DpsCoreTask.c:1613`
-- [ ] **SCP 判据 = CC 模式 且 电压 < 0.9V 持续 300ms**，隐含前提"目标电压必须 > 0.9V"（与 `MIN_OUTPUT_VOLTAGE=1.0f` 耦合）—— `APP/DpsSafety.h:38-39`、`APP/DpsSafety.c:226`、`Algorithm/PID.h:7`
+- [ ] **SCP 判据 = 目标电压 > 0.9V 且实测电压 < 0.9V 持续 300ms，禁止再引入 `cc_mode` 前置条件**：LM5176 短路打嗝时平均电流 0.47A 远低于 2A 目标，PID 永远进不了 CC；目标电压由 `MIN_OUTPUT_VOLTAGE=1.0f` 保证高于门限 —— `APP/DpsSafety.h:40-41`、`APP/DpsSafety.c:224-238`、`Algorithm/PID.h:7`
 - [ ] **静默期优先于一切判定**：开输出/改目标后 OVP/OCP 300ms、SCP 800ms 内不判 —— `APP/DpsSafety.h:41-42`、`APP/DpsSafety.c:184-186`、`APP/DpsSafety.c:225`
 - [ ] **目标值变更门槛 0.05V / 0.02A** 才重启静默期 —— `APP/DpsSafety.c:161-163`
 - [ ] **回落态限值 = `max(正常限值, 过程最低电压 + max(0.5V, 5%))`**，只禁上行不禁下行 —— `APP/DpsSafety.h:43-44`、`APP/DpsSafety.c:199-208`

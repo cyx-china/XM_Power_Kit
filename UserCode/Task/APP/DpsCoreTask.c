@@ -1717,7 +1717,7 @@ void Start_PIDTask(void *argument) {
             // 判定放在 PID 任务里（1ms 一次）；一旦成立立刻切断主电源，剩下的泄放与提示交给主任务，
             // 避免在这里用 osDelay 阻塞控制节拍
             if (DpsSafety_Update(Voltage_PID, Current_PID, Target_Voltage, Target_Current,
-                                 PowerMode, true) != DPS_FAULT_NONE) {
+                                 true) != DPS_FAULT_NONE) {
                 IsPowerOn = false;
                 DpsPower_OFF();
                 dps_fault_request = 1;

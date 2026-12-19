@@ -161,7 +161,7 @@ PageSelectTask → Suspend_DpsCoreTask()  → osThreadSuspend(PIDTask) / Suspend
 | L1 控制软回退 | `PID.c:138` | `目标 + max(0.2V, 5%)` | DAC 拉回 `dac_floor`、退出 CC、清误差 | 1ms 生效，无防抖 |
 | L2 硬切断 | `DpsSafety.c:134` | OVP `目标 + max(0.4V, 8%)` | `DpsPower_OFF` + 置跳闸请求 | 30ms 持续 |
 | L2 硬切断 | 同上 | OCP `目标 + max(0.3A, 10%)` | 同上 | 100ms 持续 |
-| L2 硬切断 | 同上 | SCP：CC 且 `V < 0.9V` | 同上 | 300ms 持续（另加 800ms 上电静默） |
+| L2 硬切断 | 同上 | SCP：目标 > 0.9V 且 `V < 0.9V`（不依赖 CC） | 同上 | 300ms 持续（另加 800ms 上电静默） |
 
 - **L1 必须严格窄于 L2**，否则正常回调还没把电压拉回来就被硬切断（`PID.c:51-53`、`DpsSafety.h:17`）。
 - **L2 应力求在 L3（硬件）之前动作**：本文件没有硬件比较器保护，全部依赖软件；因此 1ms 控制节拍**不能被 UI 或日志阻塞**。
