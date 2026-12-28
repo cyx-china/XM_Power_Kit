@@ -12,6 +12,7 @@
 #include "SwitchManager.h"
 #include "tim.h"
 #include "UserDefineManage.h"
+#include "gui_anim.h"
 
 // 硬件设计量程：电压 ±36V、电流 ±2A，前端各自缩放到 ±1.65V 再叠加 1.65V 直流偏置送进 ADC
 // （所以 ADC 中点 8192 对应 0V/0A，量程两端对应 ±36V / ±2A）
@@ -30,6 +31,11 @@ static void dmm_draw_range_label(void);
 static void dmm_draw_rel_indicator(void);
 static float dmm_res_compute(float res_vol);
 static bool dmm_start_capture(void);
+static void dmm_mode_anim_stop(void);
+static void dmm_mode_anim_start(int from, int to, uint32_t now_ms);
+static void dmm_mode_anim_tick(uint32_t now_ms);
+static void dmm_range_anim_stop(void);
+static void dmm_range_anim_tick(uint32_t now_ms);
 
 // 全局变量 - ADC原始数据缓存
 // 三个通道，每个通道200个采样点，总计600个数据
@@ -180,6 +186,9 @@ void Start_DmmCoreTask(void *argument) {
             dps_time_count = 0;
         }
 
+        dmm_mode_anim_tick(osKernelGetTickCount());
+        dmm_range_anim_tick(osKernelGetTickCount());
+
         Wdt_Kick(WDT_DMM);      // 心跳：测量/刷新主循环
         // 任务延时10ms，控制循环频率
         osDelay(10);
@@ -192,6 +201,19 @@ void Start_DmmCoreTask(void *argument) {
 #define COLOR_MODE_UNSEL_BORDER    0x21aa  // 模式未选中时边框色
 #define COLOR_TEXT_SEL_FG          0xFFFF  // 模式选中时文字色
 #define COLOR_TEXT_UNSEL_FG        0x8c51  // 模式未选中时文字色
+
+#define DMM_MODE_ANIM_MS           120U
+#define DMM_MODE_ANIM_STEP_MS      20U
+static GuiAnim_t s_dmm_mode_anim;
+static int s_dmm_mode_from = -1;
+static int s_dmm_mode_to = -1;
+
+#define DMM_RANGE_ANIM_MS          150U
+#define DMM_RANGE_ANIM_STEP_MS     20U
+#define DMM_RANGE_HINT_COLOR       0x3c38
+#define DMM_RANGE_TEXT_COLOR       0xFFFF
+#define DMM_RANGE_BORDER_COLOR     0x21aa
+static GuiAnim_t s_dmm_range_anim;
 
 // 结构体定义 - 模式选择框配置
 typedef struct {
@@ -210,14 +232,9 @@ static const DMM_ModeItem mode_items[] = {
 };
 
 /**
- * @brief  绘制单个模式选择框
- * @param  idx: 模式索引（0-3）
- * @param  is_selected: 是否选中（1-选中，0-未选中）
- * @note   1. 选中状态：绘制填充色，无边界
- *         2. 未选中状态：绘制背景色+边界色
- *         3. 统一绘制符号和标签文字
+ * @brief  用指定颜色绘制单个模式选择框（供选中过渡帧复用）
  */
-static void DMM_Draw_Single_Box(uint8_t idx, uint8_t is_selected) {
+static void dmm_draw_mode_box_colors(uint8_t idx, uint16_t color_bg, uint16_t color_text_fg, uint16_t color_border) {
     // 1. 计算选择框坐标（固定尺寸：宽68，高43，圆角8）
     uint16_t x_start = 12 + 76 * idx;
     uint16_t x_end   = 80 + 76 * idx;
@@ -225,26 +242,24 @@ static void DMM_Draw_Single_Box(uint8_t idx, uint8_t is_selected) {
     uint16_t y_end   = 229;
     uint8_t  radius  = 8;
 
-    // 2. 确定显示颜色
-    uint16_t color_bg, color_text_fg;
-    if (is_selected) {
-        // 选中状态
-        color_bg = COLOR_MODE_SEL_FILL;
-        color_text_fg = COLOR_TEXT_SEL_FG;
-        // 绘制填充圆角矩形（无边界）
-        lcd_draw_round_rect(x_start, y_start, x_end, y_end, radius, color_bg, 1);
-    } else {
-        // 未选中状态
-        color_bg = COLOR_MODE_UNSEL_BG;
-        color_text_fg = COLOR_TEXT_UNSEL_FG;
-        // 绘制背景填充 + 边界
-        lcd_draw_round_rect(x_start, y_start, x_end, y_end, radius, color_bg, 1);
-        lcd_draw_round_rect(x_start, y_start, x_end, y_end, radius, COLOR_MODE_UNSEL_BORDER, 0);
-    }
+    // 2. 填充背景 + 边界（选中态边界填为背景色，视觉上无边界）
+    lcd_draw_round_rect(x_start, y_start, x_end, y_end, radius, color_bg, 1);
+    lcd_draw_round_rect(x_start, y_start, x_end, y_end, radius, color_border, 0);
 
     // 3. 绘制模式符号和标签文字
     lcd_draw_string(mode_items[idx].x_sym, 188, mode_items[idx].symbol, &yahei16x20, color_text_fg, color_bg, 0);
     lcd_draw_string(mode_items[idx].x_lbl, 210, mode_items[idx].label,  &yahei16x16, color_text_fg, color_bg, 2);
+}
+
+/**
+ * @brief  绘制单个模式选择框的静态终态
+ */
+static void DMM_Draw_Single_Box(uint8_t idx, uint8_t is_selected) {
+    if (is_selected) {
+        dmm_draw_mode_box_colors(idx, COLOR_MODE_SEL_FILL, COLOR_TEXT_SEL_FG, COLOR_MODE_SEL_FILL);
+    } else {
+        dmm_draw_mode_box_colors(idx, COLOR_MODE_UNSEL_BG, COLOR_TEXT_UNSEL_FG, COLOR_MODE_UNSEL_BORDER);
+    }
 }
 
 /**
@@ -256,6 +271,8 @@ static void DMM_Draw_Single_Box(uint8_t idx, uint8_t is_selected) {
  *         3. 增量刷新：仅重绘旧选中和新选中的两个框
  */
 void DMM_Draw_Mode_Boxes(uint8_t new_idx, uint8_t old_idx) {
+    dmm_mode_anim_stop();
+
     // 入参有效性校验
     if (new_idx > 3) return;
 
@@ -269,6 +286,67 @@ void DMM_Draw_Mode_Boxes(uint8_t new_idx, uint8_t old_idx) {
         // 增量刷新：仅更新旧/新选中的两个框
         DMM_Draw_Single_Box(old_idx, 0);  // 旧选中框：设为未选中
         DMM_Draw_Single_Box(new_idx, 1);  // 新选中框：设为选中
+    }
+}
+
+static void dmm_mode_anim_stop(void) {
+    Gui_Anim_Stop(&s_dmm_mode_anim);
+    s_dmm_mode_from = -1;
+    s_dmm_mode_to = -1;
+}
+
+static void dmm_mode_anim_finish(void) {
+    if (!Gui_Anim_Active(&s_dmm_mode_anim)) {
+        return;
+    }
+    Gui_Anim_Stop(&s_dmm_mode_anim);
+    if (s_dmm_mode_from >= 0 && s_dmm_mode_from != s_dmm_mode_to) {
+        DMM_Draw_Single_Box((uint8_t) s_dmm_mode_from, 0);
+    }
+    if (s_dmm_mode_to >= 0) {
+        DMM_Draw_Single_Box((uint8_t) s_dmm_mode_to, 1);
+    }
+    s_dmm_mode_from = -1;
+    s_dmm_mode_to = -1;
+}
+
+static void dmm_mode_anim_start(int from, int to, uint32_t now_ms) {
+    dmm_mode_anim_finish();
+    s_dmm_mode_from = from;
+    s_dmm_mode_to = to;
+    if (to < 0) {
+        return;
+    }
+    if (from < 0 || from == to) {
+        DMM_Draw_Single_Box((uint8_t) to, 1);
+        s_dmm_mode_from = -1;
+        s_dmm_mode_to = -1;
+        return;
+    }
+    Gui_Anim_Start(&s_dmm_mode_anim, now_ms, DMM_MODE_ANIM_MS, DMM_MODE_ANIM_STEP_MS);
+}
+
+static void dmm_mode_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    bool finished = false;
+    if (!Gui_Anim_Poll(&s_dmm_mode_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    if (s_dmm_mode_from >= 0) {
+        dmm_draw_mode_box_colors((uint8_t) s_dmm_mode_from,
+                                 Gui_Anim_LerpColor565(COLOR_MODE_SEL_FILL, COLOR_MODE_UNSEL_BG, progress),
+                                 Gui_Anim_LerpColor565(COLOR_TEXT_SEL_FG, COLOR_TEXT_UNSEL_FG, progress),
+                                 Gui_Anim_LerpColor565(COLOR_MODE_SEL_FILL, COLOR_MODE_UNSEL_BORDER, progress));
+    }
+    if (s_dmm_mode_to >= 0) {
+        dmm_draw_mode_box_colors((uint8_t) s_dmm_mode_to,
+                                 Gui_Anim_LerpColor565(COLOR_MODE_UNSEL_BG, COLOR_MODE_SEL_FILL, progress),
+                                 Gui_Anim_LerpColor565(COLOR_TEXT_UNSEL_FG, COLOR_TEXT_SEL_FG, progress),
+                                 Gui_Anim_LerpColor565(COLOR_MODE_UNSEL_BORDER, COLOR_MODE_SEL_FILL, progress));
+    }
+    if (finished) {
+        s_dmm_mode_from = -1;
+        s_dmm_mode_to = -1;
     }
 }
 
@@ -474,7 +552,7 @@ static float dmm_res_compute(float res_vol) {
  * @note   电压/电流没有硬件档位，显示硬件设计量程（±36V / ±2A：前端缩放到 ±1.65V 再叠加偏置）；
  *         电阻档做自动量程，显示 "AUTO"（原来是写死的一串 "AUTO"，电压电流其实并不自动）
  */
-static void dmm_draw_range_label(void) {
+static void dmm_draw_range_label_colors(uint16_t text_color, uint16_t border_color) {
     char buf[10];
     uint8_t len;
 
@@ -498,13 +576,37 @@ static void dmm_draw_range_label(void) {
     }
 
     lcd_draw_round_rect(60, 44, 130, 68, 3, 0x1908, 1);   // 背景填充
-    lcd_draw_round_rect(60, 44, 130, 68, 3, 0x21aa, 0);   // 边框
+    lcd_draw_round_rect(60, 44, 130, 68, 3, border_color, 0);   // 边框
 
     len = (uint8_t)strlen(buf);
     if (len > 0 && len <= 5) {
         // 框宽 70，字符步进 14，居中：x = 60 + (70 - 14n)/2
-        lcd_draw_string((uint16_t)(95 - 7 * len), 47, buf, &JetBrainsMono14x18, 0xFFFF, 0x1908, 0);
+        lcd_draw_string((uint16_t)(95 - 7 * len), 47, buf, &JetBrainsMono14x18, text_color, 0x1908, 0);
     }
+}
+
+static void dmm_range_anim_stop(void) {
+    Gui_Anim_Stop(&s_dmm_range_anim);
+}
+
+static void dmm_range_anim_start(uint32_t now_ms) {
+    dmm_draw_range_label_colors(DMM_RANGE_HINT_COLOR, DMM_RANGE_HINT_COLOR);
+    Gui_Anim_Start(&s_dmm_range_anim, now_ms, DMM_RANGE_ANIM_MS, DMM_RANGE_ANIM_STEP_MS);
+}
+
+static void dmm_range_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    if (!Gui_Anim_Poll(&s_dmm_range_anim, now_ms, &progress, 0)) {
+        return;
+    }
+    dmm_draw_range_label_colors(
+        Gui_Anim_LerpColor565(DMM_RANGE_HINT_COLOR, DMM_RANGE_TEXT_COLOR, progress),
+        Gui_Anim_LerpColor565(DMM_RANGE_HINT_COLOR, DMM_RANGE_BORDER_COLOR, progress));
+}
+
+static void dmm_draw_range_label(void) {
+    dmm_range_anim_stop();
+    dmm_draw_range_label_colors(DMM_RANGE_TEXT_COLOR, DMM_RANGE_BORDER_COLOR);
 }
 
 /**
@@ -558,6 +660,7 @@ static void dmm_switch_res_range(DMM_Res_RangeTypeDef range) {
     dmm_iir_prime = true;           // 换档后的第一个样本直接当滤波初值
     dmm_clear_data_area();
     dmm_redraw_units();
+    dmm_range_anim_start(osKernelGetTickCount());
 }
 
 /**
@@ -865,7 +968,7 @@ static void dmm_goto_page(DMM_AppPage_t page) {
     // 换页后第一个样本直接作为 IIR 初值，读数不会从上个页面的值爬过来
     dmm_iir_prime = true;
 
-    DMM_Draw_Mode_Boxes((uint8_t)page, (uint8_t)old_page);
+    dmm_mode_anim_start((int)old_page, (int)page, osKernelGetTickCount());
     dmm_draw_range_label();
     dmm_draw_rel_indicator();
     dmm_clear_data_area();

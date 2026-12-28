@@ -40,6 +40,11 @@ AwgCal_Output_Main  焦点 0 → AwgCal_Output_Edit（±0.001 改 DDS_Factor，�
 | `static AwgCal_Output_Main_handler(KeyEventMsg_t msg)` | `AWG_Calibrate.c:157` | 焦点循环；选中下一步时保存 + `WaveGen_Stop()` 停输出 + 返回主界面 |
 | `static AwgCal_Output_Edit_handler(KeyEventMsg_t msg)` | `AWG_Calibrate.c:193` | 编码器左右 ±0.001 改 `UserParam.DDS_Factor`（`cal_clamp_f`），每次 `WaveGen_DC(1000,0,1.0f,0)` 重发 1V |
 
+### 动效挂接（Phase 4 第四批）
+
+- 原点→输出阶段切换后调用 `Cal_ProgressPulse(2)`，只描当前激活步骤框。
+- 两个校准入口的保存路径经 `Cal_SaveParamsChecked` 自动显示/停止右侧忙碌 spinner；动画不改变校准页状态机。
+
 ## 四、依赖关系
 
 - 依赖：[wave_generator](../Algorithm/wave_generator.md)（`WaveGen_DC` / `WaveGen_Stop`）、[UserDefineManage](../Manager/UserDefineManage.md)、[CalCommon](CalCommon.md)、[CalClamp](CalCommon.md)、`lcd_draw_api`、`format.h`

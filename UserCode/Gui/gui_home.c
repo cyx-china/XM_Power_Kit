@@ -10,6 +10,7 @@
   */
 
 #include "gui.h"
+#include "gui_anim.h"
 #include "cmsis_os2.h"
 #include "os_handles.h"
 #include "UserTask.h"
@@ -25,6 +26,10 @@
 #define HOME_ICON_IN_Y   2U
 #define HOME_LABEL_DY    64U
 #define HOME_TILE_NUM    8U
+
+/* 焦点框淡出/淡入：每步只改边框颜色，不重画图标与标签文字 */
+#define HOME_FOCUS_ANIM_MS       200U
+#define HOME_FOCUS_ANIM_STEP_MS  25U
 
 typedef enum {
     HOME_ACTION_APP = 0,        // 切换 APP
@@ -52,12 +57,41 @@ static const HomeTile_t s_tiles[HOME_TILE_NUM] = {
 
 static uint8_t s_cursor = 0;
 
+/* 焦点框过渡状态：from 淡出、to 淡入；动画中途再移动时以当前光标为起点重新开始 */
+static GuiAnim_t s_focus_anim;
+static bool      s_focus_anim_active = false;
+static uint8_t   s_focus_anim_from = 0;
+static uint8_t   s_focus_anim_to = 0;
+
 static uint16_t home_tile_x(uint8_t index) {
     return (uint16_t) (HOME_COL_X0 + (index % 4U) * HOME_COL_STEP);
 }
 
 static uint16_t home_tile_y(uint8_t index) {
     return (uint16_t) (HOME_ROW_Y0 + (index / 4U) * HOME_ROW_STEP);
+}
+
+static void home_draw_focus_ring(uint8_t index, uint16_t color) {
+    uint16_t x = home_tile_x(index);
+    uint16_t y = home_tile_y(index);
+
+    Gui_RoundFrame((uint16_t) (x - 2U), (uint16_t) (y - 2U),
+                   (uint16_t) (x + HOME_TILE_W + 1U), (uint16_t) (y + HOME_TILE_H + 1U),
+                   10, color, 2);
+}
+
+/* 只重画标签区域（焦点切换时避免整块卡片重新取图标图片） */
+static void home_draw_label(uint8_t index, bool focused) {
+    const HomeTile_t *tile = &s_tiles[index];
+    uint16_t x = home_tile_x(index);
+    uint16_t y = home_tile_y(index);
+
+    Gui_Fill(x, (uint16_t) (y + HOME_LABEL_DY - 2U),
+             (uint16_t) (x + HOME_TILE_W - 1U), (uint16_t) (y + HOME_TILE_H - 1U),
+             GUI_COL_BG);
+    Gui_TextCenter((uint16_t) (x + HOME_TILE_W / 2U), (uint16_t) (y + HOME_LABEL_DY),
+                   tile->label, &ui_text,
+                   focused ? GUI_COL_ACCENT : GUI_COL_TEXT_SUB, GUI_COL_BG);
 }
 
 /* 画一个卡片：先擦掉整块（含焦点框），再画图标与文字 */
@@ -70,19 +104,18 @@ static void home_draw_tile(uint8_t index, bool focused) {
              (uint16_t) (x + HOME_TILE_W + 2U), (uint16_t) (y + HOME_TILE_H + 2U), GUI_COL_BG);
 
     (void) lcd_draw_image((uint16_t) (x + HOME_ICON_IN_X), (uint16_t) (y + HOME_ICON_IN_Y), tile->icon);
-    Gui_TextCenter((uint16_t) (x + HOME_TILE_W / 2U), (uint16_t) (y + HOME_LABEL_DY), tile->label,
-                   &ui_text, focused ? GUI_COL_ACCENT : GUI_COL_TEXT_SUB, GUI_COL_BG);
+    home_draw_label(index, focused);
 
     if (focused) {
-        Gui_RoundFrame((uint16_t) (x - 2U), (uint16_t) (y - 2U),
-                       (uint16_t) (x + HOME_TILE_W + 1U), (uint16_t) (y + HOME_TILE_H + 1U),
-                       10, GUI_COL_ACCENT, 2);
+        home_draw_focus_ring(index, GUI_COL_ACCENT);
     }
 }
 
 static void home_draw(void) {
     uint8_t i;
 
+    s_focus_anim_active = false;
+    Gui_Anim_Stop(&s_focus_anim);
     Gui_Clear(GUI_COL_BG);
     Gui_TextCenter(160, 5, "XM Power Kit", &ui_title, GUI_COL_TITLE, GUI_COL_BG);
     Gui_Line(0, 34, 319, 34, GUI_COL_CARD);
@@ -117,6 +150,25 @@ static void home_activate(void) {
     }
 }
 
+static void home_focus_anim_cancel(void) {
+    if (!s_focus_anim_active) {
+        return;
+    }
+    /* 边框只占卡片外圈的背景区，用背景色重画即可擦掉，不会破坏图标/文字 */
+    home_draw_focus_ring(s_focus_anim_from, GUI_COL_BG);
+    home_draw_focus_ring(s_focus_anim_to, GUI_COL_BG);
+    Gui_Anim_Stop(&s_focus_anim);
+    s_focus_anim_active = false;
+}
+
+static void home_focus_anim_start(uint8_t from, uint8_t to) {
+    s_focus_anim_from = from;
+    s_focus_anim_to = to;
+    Gui_Anim_Start(&s_focus_anim, osKernelGetTickCount(),
+                   HOME_FOCUS_ANIM_MS, HOME_FOCUS_ANIM_STEP_MS);
+    s_focus_anim_active = true;
+}
+
 static void home_move(int8_t delta) {
     uint8_t old = s_cursor;
     int16_t next = (int16_t) s_cursor + delta;
@@ -128,9 +180,13 @@ static void home_move(int8_t delta) {
     if ((uint8_t) next == old) {
         return;
     }
+    home_focus_anim_cancel();
     s_cursor = (uint8_t) next;
-    home_draw_tile(old, false);
-    home_draw_tile(s_cursor, true);
+    /* 标签颜色立即切换；焦点框从旧位置淡出、新位置淡入 */
+    home_draw_label(old, false);
+    home_draw_label(s_cursor, true);
+    home_draw_focus_ring(old, GUI_COL_ACCENT);
+    home_focus_anim_start(old, s_cursor);
 }
 
 static void home_on_key(GuiKey_t key) {
@@ -159,9 +215,34 @@ static void home_on_enter(void) {
     home_draw();
 }
 
+static void home_on_exit(void) {
+    s_focus_anim_active = false;
+    Gui_Anim_Stop(&s_focus_anim);
+}
+
+static void home_on_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool     finished = false;
+
+    if (!s_focus_anim_active) {
+        return;
+    }
+    if (!Gui_Anim_Poll(&s_focus_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    home_draw_focus_ring(s_focus_anim_from,
+                         Gui_Anim_LerpColor565(GUI_COL_ACCENT, GUI_COL_BG, progress));
+    home_draw_focus_ring(s_focus_anim_to,
+                         Gui_Anim_LerpColor565(GUI_COL_BG, GUI_COL_ACCENT, progress));
+    if (finished) {
+        s_focus_anim_active = false;
+    }
+}
+
 const GuiScreen gui_screen_home = {
     .on_enter = home_on_enter,
-    .on_exit  = NULL,
+    .on_exit  = home_on_exit,
     .on_key   = home_on_key,
+    .on_tick  = home_on_tick,
     .on_draw  = home_draw
 };

@@ -34,6 +34,7 @@
 #include "tim.h"
 #include "UserDefineManage.h"
 #include "ff.h"
+#include "gui_anim.h"
 
 /* ============================ 静态全局缓冲区定义 ============================ */
 // ADC环形缓冲区：存储ADC采样的原始数据，采用环形结构循环存储
@@ -118,11 +119,25 @@ uint8_t Bias_triangle = 0;                                  // 偏移三角选�
 DSO_SettingMenu_t dso_current_setting = Setting_TimeBase;   // 当前激活的设置选项
 DSO_SettingMenu_t dso_past_setting = -1;                    // 上一个激活的设置选项
 
+// 设置项选中高亮淡出/淡入（只重画顶部栏对应的一个文字/标识区域）
+#define DSO_SEL_ANIM_MS         120U
+#define DSO_SEL_ANIM_STEP_MS    20U
+#define DSO_SEL_COLOR           0xf3c0
+#define DSO_UNSEL_COLOR         0xffff
+#define DSO_TOP_BG_COLOR        0x1082
+static GuiAnim_t s_dso_sel_anim;
+static int s_dso_sel_from = -1;
+static int s_dso_sel_to = -1;
+
 /* ============================ 函数声明 ============================ */
 // 界面绘制与刷新函数
 static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset);
 static void DrawDsoMainBasicElement(void);
 void Refresh_WaveInfo(void);
+static void dso_sel_anim_stop(void);
+static void dso_sel_anim_finish(void);
+static void dso_sel_anim_start(int from, int to, uint32_t now_ms);
+static void dso_sel_anim_tick(uint32_t now_ms);
 
 // 触发相关函数
 static void TriggerHandler(void);
@@ -416,6 +431,10 @@ void Start_DsoCoreTask(void *argument) {
             }
         }
 
+        if (dso_current_page == DSO_PAGE_SETTING) {
+            dso_sel_anim_tick(osKernelGetTickCount());
+        }
+
         Wdt_Kick(WDT_DSO);      // 心跳：采集/绘制主循环
         osDelay(10); // 任务延时
     }
@@ -445,10 +464,98 @@ void Draw_TrigEdge(uint16_t x, uint16_t y, uint8_t edge_type,uint16_t color) {
 }
 
 /**
+ * @brief  按指定颜色重画一个设置项的顶部栏文字/标识
+ * @note   只画该项自身占用的区域，动画帧不重画整个顶部栏
+ */
+static void dso_sel_draw_setting(int idx, uint16_t color) {
+    switch ((DSO_SettingMenu_t) idx) {
+        case Setting_TimeBase:
+            lcd_draw_rect(7, 2, 57, 16, DSO_TOP_BG_COLOR, 1);
+            lcd_draw_string(7, 2, time_base[TimeBase].TimeBase_msg, &JetBrainsMono10x14, color, DSO_TOP_BG_COLOR, 0);
+            break;
+        case Setting_VoltageDiv:
+            lcd_draw_rect(70, 2, 120, 16, DSO_TOP_BG_COLOR, 1);
+            lcd_draw_string(70, 2, div_base[V_div].DivBase_msg, &JetBrainsMono10x14, color, DSO_TOP_BG_COLOR, 0);
+            break;
+        case Setting_TriggerEdge:
+            lcd_draw_rect(195, 0, 210, 16, DSO_TOP_BG_COLOR, 1);
+            Draw_TrigEdge(199, 2, EdgeType, color);
+            break;
+        case Setting_TriggerMode:
+            lcd_draw_string(243, 0, TriggerMode_Msg[TriggerMode], &yahei16x16, color, DSO_TOP_BG_COLOR, 1);
+            break;
+        case Setting_CoupleMode:
+            lcd_draw_string(290, 2, CoupleType_Msg[CoupleType], &JetBrainsMono10x14, color, DSO_TOP_BG_COLOR, 1);
+            break;
+        default:
+            break;
+    }
+}
+
+static void dso_sel_anim_stop(void) {
+    Gui_Anim_Stop(&s_dso_sel_anim);
+    s_dso_sel_from = -1;
+    s_dso_sel_to = -1;
+}
+
+static void dso_sel_anim_finish(void) {
+    if (!Gui_Anim_Active(&s_dso_sel_anim)) {
+        return;
+    }
+    Gui_Anim_Stop(&s_dso_sel_anim);
+    if (s_dso_sel_from >= 0 && s_dso_sel_from != s_dso_sel_to) {
+        dso_sel_draw_setting(s_dso_sel_from, DSO_UNSEL_COLOR);
+    }
+    if (s_dso_sel_to >= 0) {
+        dso_sel_draw_setting(s_dso_sel_to, DSO_SEL_COLOR);
+    }
+    s_dso_sel_from = -1;
+    s_dso_sel_to = -1;
+}
+
+static void dso_sel_anim_start(int from, int to, uint32_t now_ms) {
+    dso_sel_anim_finish();
+    s_dso_sel_from = from;
+    s_dso_sel_to = to;
+    if (to < 0) {
+        return;
+    }
+    if (from < 0 || from == to) {
+        dso_sel_draw_setting(to, DSO_SEL_COLOR);
+        s_dso_sel_from = -1;
+        s_dso_sel_to = -1;
+        return;
+    }
+    Gui_Anim_Start(&s_dso_sel_anim, now_ms, DSO_SEL_ANIM_MS, DSO_SEL_ANIM_STEP_MS);
+}
+
+static void dso_sel_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    bool finished = false;
+    if (!Gui_Anim_Poll(&s_dso_sel_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    if (s_dso_sel_from >= 0) {
+        dso_sel_draw_setting(s_dso_sel_from,
+                             Gui_Anim_LerpColor565(DSO_SEL_COLOR, DSO_UNSEL_COLOR, progress));
+    }
+    if (s_dso_sel_to >= 0) {
+        dso_sel_draw_setting(s_dso_sel_to,
+                             Gui_Anim_LerpColor565(DSO_UNSEL_COLOR, DSO_SEL_COLOR, progress));
+    }
+    if (finished) {
+        s_dso_sel_from = -1;
+        s_dso_sel_to = -1;
+    }
+}
+
+/**
  * @brief  绘制示波器主界面基础元素（边框、文字、触发标识等）
  * @retval None
  */
 static void DrawDsoMainBasicElement(void) {
+    dso_sel_anim_stop();
+
     // 绘制顶部状态栏背景
     lcd_draw_rect(0, 0, 319, 18, 0x1082, 1);
     // 绘制波形显示区域背景
@@ -1555,8 +1662,7 @@ static void dso_main_page_handler(KeyEventMsg_t msg) {
         dso_current_page = DSO_PAGE_SETTING;
         dso_current_setting = Setting_TimeBase;
         dso_past_setting = -1;
-        lcd_draw_rect(7,2,57,16,0x1082,1);
-        lcd_draw_string(7, 2, time_base[TimeBase].TimeBase_msg, &JetBrainsMono10x14, 0xf3c0, 0x1082, 0);
+        dso_sel_anim_start(-1, (int) Setting_TimeBase, osKernelGetTickCount());
     }
     // 如果长按编码器，返回LVGL界面
     else if (msg.key == KEY_ENCODER && msg.event == KEY_EVENT_LONG_PRESS) {
@@ -1571,19 +1677,28 @@ static void dso_main_page_handler(KeyEventMsg_t msg) {
 
 // 设置界面响应逻辑
 static void dso_setting_page_handler(KeyEventMsg_t msg) {
+    bool sel_changed = false;
+
     // 左右旋转编码器，在参数中选择
     if (msg.event == ENCODER_EVENT_LEFT) {
         dso_past_setting = dso_current_setting;
         dso_current_setting = (dso_current_setting == 0) ? Setting_CoupleMode : (dso_current_setting - 1);
+        sel_changed = true;
     }
     else if (msg.event == ENCODER_EVENT_RIGHT) {
         dso_past_setting = dso_current_setting;
         dso_current_setting = (dso_current_setting == Setting_CoupleMode) ? Setting_TimeBase : (dso_current_setting + 1);
+        sel_changed = true;
     }
     // 长按mode键，回到主界面
     else if (msg.key == KEY_MODE && msg.event == KEY_EVENT_LONG_PRESS) {
+        dso_sel_anim_finish();
+        // 退出设置页后参数栏不再保留选中高亮，当前项恢复普通色
+        dso_sel_draw_setting((int) dso_current_setting, DSO_UNSEL_COLOR);
         dso_current_page = DSO_PAGE_MAIN;
         dso_past_setting = dso_current_setting;
+        StartBeezer(0);
+        return;
     }
     // 单击上建，增加选中项目的值
     else if (msg.key == KEY_UP ) {
@@ -1652,6 +1767,14 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
 
     StartBeezer(0);
 
+    if (sel_changed) {
+        dso_sel_anim_start((int) dso_past_setting, (int) dso_current_setting, osKernelGetTickCount());
+        return;
+    }
+
+    // 值变化或 RUN/STOP 切换：先落在当前选中态，再做静态重绘
+    dso_sel_anim_stop();
+
     // 绘制当前项目的选中状态,或者更新值
     switch (dso_current_setting) {
         case Setting_TimeBase:
@@ -1674,7 +1797,8 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
             break;
     }
     // 清除上一个项目的选中状态，或者更新值
-    switch (dso_past_setting) {
+    // 防御性判断：past 在异常路径下可能与 current 相同，此时不能把当前项擦成普通色
+    if (dso_past_setting != dso_current_setting) switch (dso_past_setting) {
         case Setting_TimeBase:
             lcd_draw_rect(7,2,57,16,0x1082,1);
             lcd_draw_string(7, 2, time_base[TimeBase].TimeBase_msg, &JetBrainsMono10x14, 0xffff, 0x1082, 0);

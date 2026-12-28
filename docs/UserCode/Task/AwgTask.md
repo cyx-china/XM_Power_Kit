@@ -10,7 +10,7 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `Start_AwgTask` | 函数 | `APP/AwgTask.c:791` | 任务体；入口先自挂起，由 `Resume_AwgTask` 唤醒；`Core/Src/freertos.c:364` 创建（**栈 256×4 B**） |
+| `Start_AwgTask` | 函数 | `APP/AwgTask.c:940` | 任务体；入口先自挂起，由 `Resume_AwgTask` 唤醒；`Core/Src/freertos.c:364` 创建（**栈 256×4 B**） |
 | `Suspend_AwgTask` | 函数 | `APP/AwgTask.c:809` | 只挂起任务与按键扫描，**故意不停波形**——切到 DSO/DMM 可继续观察本机信号源 |
 | `Resume_AwgTask` | 函数 | `APP/AwgTask.c:819` | 按 `IsOutputOn` 恢复输出（开着则重发当前波形，关着则 `WaveGen_Stop`+`WaveGen_DC(…,0,0,0)`），重置页面与左侧栏，重画 |
 | `current_wave` / `previous_wave` | 全局变量 | `APP/AwgTask.c:202-203` | 当前/上次波形（`WaveCursor_e`） |
@@ -32,9 +32,9 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static void DrawAwgMainBasicElement(void)` | `APP/AwgTask.c:280` | 画顶栏、背景、左侧栏、预览区、输出状态框、参数区；参数值一律取 `freq_str/duty_str/amp_str/bias_str` **当前串**，不写死初值 |
+| `static void DrawAwgMainBasicElement(void)` | `APP/AwgTask.c:385` | 画顶栏、背景、左侧栏、预览区、输出状态框、参数区；参数值一律取 `freq_str/duty_str/amp_str/bias_str` **当前串**，不写死初值；开头停止焦点/预览边框动画 |
 | `static void DrawLeftColumn(uint8_t page_start_idx, uint8_t select_idx)` | `APP/AwgTask.c:354` | 擦 `last_idx` 高亮、画新选中高亮、画本页 6 个波形名；越界直接返回 |
-| `static void DrawWavePreview(WaveCursor_e wave_idx)` | `APP/AwgTask.c:394` | 从属性表取预览图 `lcd_draw_image` 到预览区 |
+| `static void DrawWavePreview(WaveCursor_e wave_idx)` | `APP/AwgTask.c:501` | 从属性表取预览图 `lcd_draw_image` 到预览区 |
 | `static void DrawIndiccateBox(bool is_output)` | `APP/AwgTask.c:410` | 预览区双层面框按输出状态换色（0x9fec 开 / 0x528a 关） |
 | `static void calc_render_params(WaveCursor_e p, uint8_t *out_top, uint8_t *out_rel)` | `APP/AwgTask.c:440` | 参数列表懒滚动：合法区间 `[p-5, p]` 钳到 `[0, MAX_TOP=8]`，仅当 `last_top` 越界才调整，输出 `top` 与页内相对下标 |
 
@@ -44,12 +44,18 @@
 |---|---|---|
 | `static void GenerateWave(WaveCursor_e wave_idx)` | `APP/AwgTask.c:425` | 调 `WaveAttrTable[idx].gen_func(FreqValue, AmpValue, BiasValue, DutyValue/100)`，**返回值被丢弃**——波形函数返回 HAL_ERROR 时界面无任何提示 |
 | `static void awg_digit_handler(KeyEventMsg_t msg, const AwgDigitCtx_t *ctx)` | `APP/AwgTask.c:697` | 四个数位编辑页共用的按键逻辑：UP/PRESS_LEFT 升位、DOWN/PRESS_RIGHT 降位（首尾循环）、旋转按 `step×10^digit` 增减并钳在 `[value_min, value_max]`、重画数值、`IsOutputOn` 时立即重发波形；SET/ENCODER 返回参数选择页 |
+| `static const AwgDigitCtx_t *awg_digit_active_ctx(void)` | `APP/AwgTask.c` 数位上下文之后 | 按 `awg_current_page` 返回当前数位编辑上下文；不在编辑页返回 NULL |
+| `static void awg_digit_cursor_tick(uint32_t now_ms)` | 同上 | 250ms 周期闪烁当前数位的 10px 横条；进入编辑页/切换数位后重新计时并点亮，离开编辑页清状态。由 `Start_AwgTask` 每轮调用 |
+| `awg_focus_anim_start/finish/stop/tick` | `APP/AwgTask.c` 参数选择页动效区 | 参数选择页焦点框 150ms 颜色淡出/淡入（旧框→`COLOR_PARAM_BG`、新框→`COLOR_TITLE_TEXT`）；快速切换先落终态；长按返回前 `finish` |
+| `awg_focus_draw(index,color)` | 同上 | 按参数行坐标画 1px 圆角焦点框（x 100..303、y 行顶-3..+20、半径 12） |
+| `awg_preview_anim_start/stop/tick` | `APP/AwgTask.c:349` 起 | 波形切换时新预览图已先画完，只对预览框外圈（图像外侧 +1/+2px）做 180ms 高亮边线淡出（0xef7d→背景 0x1908）；无 framebuffer 的像素混合 |
+| `awg_preview_draw(color)` | 同上 | 只重画预览区外围两条圆角边线，不覆盖 212×57 预览图 |
 
 ### 3.3 页面按键处理
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `void awg_main_page_handler(KeyEventMsg_t msg)` | `APP/AwgTask.c:467` | 上/下（或编码器旋转/按下）移动波形光标（**到两端钳位不循环**），输出中实时重发；SET/ENCODER 短按进参数选择页；**SET 长按翻转 `IsOutputOn`** 并 `GenerateWave`/`WaveGen_Stop`；编码器长按压 `APP_HOME` |
+| `void awg_main_page_handler(KeyEventMsg_t msg)` | `APP/AwgTask.c:574` | 上/下（或编码器旋转/按下）移动波形光标（**到两端钳位不循环**），输出中实时重发；波形变化后重画左侧栏与预览图并启动预览边框高亮；SET/ENCODER 短按进参数选择页；**SET 长按翻转 `IsOutputOn`** 并 `GenerateWave`/`WaveGen_Stop`；编码器长按压 `APP_HOME` |
 | `void param_select_handler(KeyEventMsg_t msg)` | `APP/AwgTask.c:540` | 参数光标 4 项循环；SET/ENCODER 短按进 `current_param + PAGE_FREQ_DIGIT` 对应的编辑页（**依赖枚举顺序**）；长按返回主界面 |
 | `void freq_digit_handler(KeyEventMsg_t msg)` | `APP/AwgTask.c:756` | `awg_digit_handler(msg, &freq_ctx)` |
 | `void duty_digit_handler(KeyEventMsg_t msg)` | `APP/AwgTask.c:761` | `awg_digit_handler(msg, &duty_ctx)` |
@@ -60,7 +66,7 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `void Start_AwgTask(void *argument)` | `APP/AwgTask.c:791` | 自挂起后 `osMessageQueueGet(..., osWaitForever)` 阻塞取按键，按 `awg_current_page` 查 `page_handlers` 分发；**超时给 osWaitForever**（旧版给 0 导致 100% 占 CPU 空转） |
+| `void Start_AwgTask(void *argument)` | `APP/AwgTask.c:940` | 自挂起后 `osMessageQueueGet(..., 20ms)` 等待按键：有按键时按 `awg_current_page` 查 `page_handlers` 分发；每轮（无论有无按键）调 `awg_digit_cursor_tick()`、`awg_focus_anim_tick()` 与 `awg_preview_anim_tick()` 驱动数位光标、参数焦点框和预览边框动画。**超时为 20ms**（旧版给 0 导致 100% 占 CPU 空转，osWaitForever 则无法驱动光标） |
 | `void Suspend_AwgTask(void)` | `APP/AwgTask.c:809` | `Suspend_IndevDetectTask()` + 挂起自身；不停波形 |
 | `void Resume_AwgTask(void)` | `APP/AwgTask.c:819` | 先恢复输出（不能无条件停输出，否则 `IsOutputOn` 与指示灯不一致，要按两次才开），再重置页面、按当前波形定位左侧栏、重画、唤醒任务、恢复按键扫描 |
 
@@ -75,7 +81,7 @@
 
 ## 四、依赖关系
 
-- 依赖：`[wave_generator]`（14 个 `WaveGen_*`、`WaveGen_Stop`、`MIN/MAX_AMPLITUDE`、`MIN/MAX_BIAS`）；`fmt_u32_padded`/`fmt_fixed`（`format.h`）；`lcd_draw_*`、`img_wave1..14_212x57`（图片资源）；`StartBeezer`；`AppSwitchQueueHandle`（返回主界面）。
+- 依赖：`[wave_generator]`（14 个 `WaveGen_*`、`WaveGen_Stop`、`MIN/MAX_AMPLITUDE`、`MIN/MAX_BIAS`）；`fmt_u32_padded`/`fmt_fixed`（`format.h`）；`lcd_draw_*`、`img_wave1..14_212x57`（图片资源）；`StartBeezer`；`AppSwitchQueueHandle`（返回主界面）；[gui_anim](../Gui/gui_anim.md)（参数焦点框颜色插值）。
 - 被依赖：`PageSelectTask`（`PageSelectTask.c:77/91`，APP_AWG）；`UserTask.h:146-147` 声明 `Suspend/Resume_AwgTask`。
 - 外设：无直接访问（DAC/TIM7 全在 `[wave_generator]`）。
 
@@ -93,7 +99,8 @@
 - **输出中改任何参数都会整表重算并重开 DMA（长度变化时）**：由 `[wave_generator]` 的迟滞/相位连续机制保证不咔哒，界面层不要额外先 `WaveGen_Stop` 再生成。
 - **`Suspend_AwgTask` 不停波形**是刻意设计（`APP/AwgTask.c:810`）：离开 APP 后 DAC 继续输出，进入 DSO 可直接观察。因此 `IsOutputOn` 必须跨挂起保持，`Resume` 不能无条件 `WaveGen_Stop`。
 - **任务栈只有 256×4 B**（`Core/Src/freertos.c:129`）：处理函数里不要放大数组（`DrawDmmMainBasicElement` 那种 `char buf[10]` 规格可以，别加 `snprintf` 大缓冲）。
-- **阻塞式取按键**：必须 `osWaitForever`（`APP/AwgTask.c:797`），不能用 0 超时，否则 `osPriorityNormal` 任务会饿死同优先级任务。
+- **取按键超时不能为 0**：必须 20ms 级别（当前用于数位光标闪烁，`APP/AwgTask.c` 任务入口），0 超时会让 `osPriorityNormal` 任务空转饿死同优先级任务；也不能改回 `osWaitForever`，否则光标不会闪烁。
+- **数位光标闪烁的擦除色**：AWG 用 `COLOR_PARAM_BG`（0x18c6）擦/亮横条，DPS 用 0x29a7 擦下划线；改参数区背景色时必须同步这两处，否则闪烁会留下亮线/暗块。
 - **`WAVE_COLUMN_PAGE_COUNT 6`、`SHOW_SIZE 6` 与波形数 14** 共同决定 `WAVE_COLUMN_MAX_PAGE = 8` / `MAX_TOP = 8`（`APP/AwgTask.c:33`、`84`）；波形数变化时两者自动跟随，但坐标常量（行高 32/29）不会。
 
 ## 六、待确认

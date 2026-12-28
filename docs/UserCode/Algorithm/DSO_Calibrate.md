@@ -55,6 +55,12 @@ DsoCal_Origin_Main  ──第1击──> 6 档原点循环（X1..X32，每档 �
 | `cal_steps[]` | `DSO_Calibrate.c:142` | X1/X2/X4/X8/X16/X32 → `OSC_Original` / `OSC_Original_X2` / `..._X4` / `..._X8` / `..._X16` / `..._X32` |
 | `gain_cal_steps[]` | `DSO_Calibrate.c:313` | X2/X4/X8/X16/X32/X64，DAC 电压 3.94/1.97/0.98/0.49/0.25/0.12 V → `OSC_AMP_X2...OSC_AMP_X64` |
 
+### 动效挂接（Phase 4 第四批）
+
+- 原点自动校准（`CalibrateSingleStep` 循环）用 `Cal_BusyStart(CAL_STEP_NUM)`/`Cal_BusyProgress`/`Cal_BusyDelay`/`Cal_BusyStop`；分压、放大校准用同样的 busy 包裹，长等待全部改走 `Cal_BusyDelay`。
+- 原点→分压、分压→放大阶段切换后调用 `Cal_ProgressPulse(1/2)`；`Is_Busy` 仍负责屏蔽按键，动画不改变标定状态。
+- 超时分支也在 `Cal_BusyStop` 之后返回，避免 spinner 残留；进度条只占提示框底部 y=184..185。
+
 ## 四、依赖关系
 
 - 外部声明（在文件头 `extern` 声明、实现在别处，不属于本组件）：`DSO_ADC_Init`、`DSO_ADC_SetMulti`（`DSO_Calibrate.c:17-18`）；ADC 回调 `CB_DSO_CAL_ADC_ConvCplt` 则是本文件自己注册并实现的（`DSO_Calibrate.c:93` / `:438`）

@@ -32,8 +32,8 @@
 extern ADC_HandleTypeDef hadc1;
 extern DMA_HandleTypeDef hdma_adc1;
 
-#define SYS_VERSION_CODE        "STM32F407VE.261219.Rel.0016"
-#define VERSION_STR             "Rel.0016"  // 固件版本号
+#define SYS_VERSION_CODE        "STM32F407VE.261223.Rel.0017"
+#define VERSION_STR             "Rel.0017"  // 固件版本号
 
 extern char Sys_Version[30];
 /*==================== InitTask ===================*/

@@ -44,6 +44,11 @@ DmmVCal_Origin_Main   ─> Origin_Edit   （±1 改 DMM_Voltage_Original）
 | `static DmmVCal_Negative_Edit_handler(KeyEventMsg_t msg)` | `DMM_V_Calibrate.c:364` | ±0.01 改 `DMM_Voltage_Factor_B` |
 | `DMM_V_Calibrate_Enter(void)` | `DMM_V_Calibrate.c:390` | 见对外接口；注意 TIM8 这里是 **PSC=0 / ARR=7199（20kHz）**，与 DPS/DSO 的 64kHz 不同 |
 
+### 动效挂接（Phase 4 第四批）
+
+- 原点→正接、正接→反接阶段切换后调用 `Cal_ProgressPulse(1/2)`。
+- 保存路径经 `Cal_SaveParamsChecked` 自动显示/停止忙碌 spinner；`DmmVCal_Page_Current` 仍由按键处理同步更新。
+
 ## 四、依赖关系
 
 - 外部声明（`DMM_V_Calibrate.c:13-17`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`DMM_ADC_DeInit`、`CB_DMM_ADC_ConvCpltCallback`（ADC 中断回调本文件只注册、不自实现）、`FormatFloatWithThousandth`；另有 `FormatFloatWithTwoDigits` 声明了但本文件未使用

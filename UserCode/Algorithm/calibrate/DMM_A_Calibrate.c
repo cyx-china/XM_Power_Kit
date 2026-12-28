@@ -160,6 +160,7 @@ static void DmmACal_Origin_Main_handler(KeyEventMsg_t msg)
             lcd_draw_string(28, 52, "原点校准", &yahei16x16, 0xDEFB, 0x632C, 2);
             lcd_draw_round_rect(212, 47, 302, 73, 8, 0x048A, 1);
             lcd_draw_string(222, 52, "系数校准", &yahei16x16, 0xFFFF, 0x048A, 2);
+            Cal_ProgressPulse(2U);
 
             StartBeezer(0);
             return;

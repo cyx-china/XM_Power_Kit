@@ -53,11 +53,39 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static DpsCal_CheckLinearCoeff(float data[10], float *A, float *B, float *r2)` | `DPS_Calibrate.c:174` | 对 9 组 `(DAC, 电压)` 做最小二乘 `DAC = A·V + B`，返回 5 个失败标志位的或（0 = 成功）；**只有合法才写 `*A/*B`** |
-| `static DpsCal_FormatFailMsg(uint8_t flags, float r2, char *buf, size_t size)` | `DPS_Calibrate.c:230` | 把标志位拼成 `失败，V,D,K,B,R:0.987`；R² 用千分位整数打印，**不用 `%f`** |
-| `static bool DpsCal_FitZeroLine(const float *x, const float *y, uint8_t n, float *K, float *B, float *r2)` | `DPS_Calibrate.c:297` | 对 `(实测电压V, 零点残差计数)` 做最小二乘 `计数 = K·V + B`，带 K/B/R² 判据，失败返回 `false` |
-| `static bool DpsCal_RunZeroSweep(void)` | `DPS_Calibrate.c:339` | 电流零点-电压补偿的**自动取点**：15 点 1..36V 扫描 + 拟合 + 落盘，成功返回 `true` |
-| `static void DpsCal_ZeroHint(const char *text, uint16_t color)` | `DPS_Calibrate.c:289` | 扫描过程中用的单行提示框（与 `Cal_ShowMessage` 同坐标同配色，但本文件内联了一份） |
+| `static uint8_t DpsCal_CheckLinearCoeff(float data[10], float *A, float *B, float *r2)` | `DPS_Calibrate.c:183` | 对 9 组 `(DAC, 电压)` 做最小二乘 `DAC = A·V + B`，返回 5 个失败标志位的或（0 = 成功）；**只有合法才写 `*A/*B`** |
+| `static void DpsCal_FormatFailMsg(uint8_t flags, float r2, char *buf, size_t size)` | `DPS_Calibrate.c:239` | 把标志位拼成 `失败，V,D,K,B,R:0.987`；R² 用千分位整数打印，**不用 `%f`** |
+| `static uint16_t DpsCal_FitZeroLine(const float *x, const float *y, uint8_t n, float *K, float *B, float *r2)` | `DPS_Calibrate.c:321` | 对 `(实测电压V, 零点残差计数)` 做最小二乘 `计数 = K·V + B`，带 K/B 与 R²+最大残差判据；成功返回 0，失败返回 `DPS_ZERO_FAIL_*` 位；**只有无失败位才写 `*K/*B`** |
+| `static void DpsCal_FormatZeroFailMsg(uint16_t flags, float r2, char *buf, size_t size)` | `DPS_Calibrate.c:403` | 零点扫描失败时拼成 `失败，L,P` / `失败，K,B,R:0.987`；R² 走千分位整数，不用 `%f` |
+| `static void DpsCal_FormatZeroFailCodes(uint16_t flags, char *buf, size_t size)` | `DPS_Calibrate.c:369` | 只拼标志字母（`L,P`/`K,B,R`），供 UI 与 CSV 共用 |
+| `static bool DpsCal_WriteZeroFailCsv(uint16_t fail_flags, float r2)` | `DPS_Calibrate.c:421` | 失败时把失败标志与 15 个扫描点写到 `0:/dps_zero_fail.csv`；整段受 `FsGuard` 保护，返回是否写入/关闭成功 |
+| `static bool DpsCal_RunZeroSweep(void)` | `DPS_Calibrate.c:497` | 电流零点-电压补偿的**自动取点**：15 点 1..36V 扫描 + 拟合 + 落盘；失败时按 `DPS_ZERO_FAIL_*` 标志显示真实原因并写 CSV，成功返回 `true` |
+| `static void DpsCal_ZeroHint(const char *text, uint16_t color)` | `DPS_Calibrate.c:313` | 扫描过程中用的单行提示框（与 `Cal_ShowMessage` 同坐标同配色，但本文件内联了一份） |
+
+#### 零点扫描失败标志（`DPS_ZERO_FAIL_*`）
+
+| 标志 | 字母 | 触发条件 |
+|---|---|---|
+| `DPS_ZERO_FAIL_LOAD` | L | 某点稳定后 `Current > 0.20A`，扫描提前退出 |
+| `DPS_ZERO_FAIL_CAPTURE` | C | `DPS_Cal_CaptureStop()` 返回样本数 `n == 0` |
+| `DPS_ZERO_FAIL_POINTS` | P | 最终有效点数不足 5 |
+| `DPS_ZERO_FAIL_SPAN` | D | 电压跨度太小（`denom < 1e-3`） |
+| `DPS_ZERO_FAIL_K` | K | `|K| > 5` |
+| `DPS_ZERO_FAIL_B` | B | `|B| > 100` |
+| `DPS_ZERO_FAIL_R` | R | `R² < 0.90` 且最大绝对残差 > 1 计数（提示后附实测千分位值）；全平 `ss_tot≤0` 也置 R |
+| `DPS_ZERO_FAIL_SAVE` | S | 拟合通过但 `UserParam_SaveAllValues()` 失败 |
+| `DPS_ZERO_FAIL_ARG` | A | 入参非法（正常流程不出现） |
+| `DPS_ZERO_FAIL_LOG` | W | 失败原因已显示后，失败 CSV 写入/关闭失败（仅 UI 追加，CSV 内容不含 W） |
+
+显示格式与输出校准一致：`失败，L,P`、`失败，K,B,R:0.987`；不再把所有失败都误报成"请移除负载"。
+
+#### 失败 CSV
+
+- 路径：`0:/dps_zero_fail.csv`，每次失败 **覆盖** 旧文件；仅在 `DpsCal_RunZeroSweep` 失败时写，成功不写。
+- 列：`point,target_V,measured_V,residual_count,current_A,n_samples,status,fail_flags,fail_reason,r2`。
+- 恒为 15 行数据（对应 1V…36V 目标点）；`status` 为 `OK` / `LOAD` / `CAPTURE` / `NOT_RUN`，未执行点只填 `target_V`，失败/未执行点的空字段留空。
+- `current_A` 是每个点稳定后、切档判断前记录的显示电流；`residual_count` 是 `raw_i + DPS_Current_Original`。整段 open/write/close 在 `FsGuard_Take/Give` 内，`f_close` 失败会显示 `W`。
+- `fail_flags` 以十六进制重复在每行，`fail_reason` 为字母代码，`r2` 仅在 R 标志存在时有值。
 
 ### 页面 handler（9 个，与 `DpsCalPage_e` 一一对应）
 
@@ -65,13 +93,13 @@
 |---|---|---|
 | `static DpsCal_Origin_Voltage_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:421` | 焦点 0/1 循环；选 0 进编辑页，选 1 进电流原点页并重绘"A / 电流原点:" |
 | `static DpsCal_Origin_Voltage_Edit_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:464` | 编码器左右 ±1 改 `DPS_Voltage_Original`（`cal_clamp_i16`），SET 回主页 |
-| `static DpsCal_Origin_Current_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:482` | 选 1 时**阻塞执行** `DpsCal_RunZeroSweep()`，然后切到电压显示页、直接写 DAC 2800 码、开输出 |
+| `static DpsCal_Origin_Current_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:684` | 选 1 时**阻塞执行** `DpsCal_RunZeroSweep()`，然后切到电压显示页、直接写 DAC 2800 码、开输出 |
 | `static DpsCal_Origin_Current_Edit_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:549` | ±1 改 `DPS_Current_Original` |
 | `static DpsCal_Display_Voltage_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:567` | 选 0 进编辑页；选 1 进电流显示页、重绘提示、`SetTargetVoltage(1.5f)` |
 | `static DpsCal_Display_Voltage_Edit_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:612` | ±0.01 改 `DPS_Voltage_Factor`（`cal_clamp_f`） |
 | `static DpsCal_Display_Current_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:630` | 选 1 进输出校准页：`IsPowerOn=false`、断电、开泄放、断开 DC/接地、`SetTargetVoltage(2.0f)` |
 | `static DpsCal_Display_Current_Edit_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:683` | ±0.01 改 `DPS_Current_Factor` |
-| `static DpsCal_Output_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:703` | **两段式**：第一次按下做 9 点扫描+拟合（`mode 0→1`）；第二次按下保存并返回主界面 |
+| `static DpsCal_Output_Main_handler(KeyEventMsg_t msg)` | `DPS_Calibrate.c:925` | **两段式**：第一次按下做 9 点扫描+拟合（`mode 0→1`）；第二次按下保存并返回主界面 |
 
 ### 显示与绘制
 
@@ -83,6 +111,12 @@
 | `static DrawDpsCalibratePage(void)` | `DPS_Calibrate.c:801` | 画整屏：顶栏"数控电源校准"、三段进度条、大字区、提示框"请移除负载，使数值接近0。"、电压原点编辑框、下一步按钮 |
 | `static DoNothing(void)` | `DPS_Calibrate.c:66` | `page_refresh[]` 里输出校准页的占位（该页数据由 handler 手动刷） |
 
+### 动效挂接（Phase 4 第四批）
+
+- 自动校准 `DpsCal_RunZeroSweep`（15 点扫描，进入时 `Cal_BusyStart(DPS_ZERO_CAL_POINTS)`）与输出校准循环（9 点，`Cal_BusyStart(9)`）：每点 `Cal_BusyProgress(i,total)`，阻塞等待改用 `Cal_BusyDelay`，结束 `Cal_BusyStop`。
+- 阶段切换（原点→显示、显示→输出）更新进度框后调用 `Cal_ProgressPulse(1/2)`；步骤框高亮只做 150ms 描边淡出。
+- 进度条位于提示框底部 y=184..185，不遮挡 y165 的提示文字；安全提示（"开始自动校准/拟合计算中"）仍立即上屏。
+
 ## 四、依赖关系
 
 - 依赖：
@@ -93,6 +127,7 @@
   - [UserDefineManage](../Manager/UserDefineManage.md)：6 个 DPS 校准参数
   - `IIC3_MutexHandle` + `MCP4725_WriteFast(&hmcp4725_DC, ...)`：校准期间直接改 DAC
   - `Suspend_DpsCoreTask` / `Resume_IndevDetectTask` / `Suspend_IndevDetectTask`
+  - `ff.h` + [fs_guard](../Utils/fs_guard.md)：失败 CSV 的 `f_open`/`f_write`/`f_close`（整段 `FsGuard_Take/Give`）；路径 `0:/dps_zero_fail.csv`
 - 被依赖：[CalibrateTask](../Task/CalibrateTask.md)（`page_handlers[PAGE_DPS_CAL]`、`CalItems[Main_DPS]` → `DPS_Calibrate_Enter`、刷新循环）
 - 校准结果的消费者：[PID.c](PID.md) `voltage_to_dac` 与 `DpsCoreTask.c:598` 的 ADC 回调
 
@@ -108,7 +143,7 @@
 | `DPS_Current_Factor` | 编辑页 ±0.01 | `I = 计数 × 3.3/4096 × K` | 限幅 0.1..200 |
 | `DPS_Voltage_DAC_Coefficient` | `DpsCal_Output_Main_handler` | 9 点最小二乘 `DAC = A·V + B`，**A ≈ -102（负相关）** | `-400 ≤ A ≤ -20`、`1000 ≤ B ≤ 9000`、`R² ≥ 0.999`、逐点 `0.20 V ≤ V ≤ 38.0 V` |
 | `DPS_Voltage_DAC_Constant` | 同上 | 同上截距 B，默认 4072.2 | 同上 |
-| `DPS_Current_Zero_K` | `DpsCal_RunZeroSweep` | 15 点最小二乘 `残差(计数) = K·V + B`，K ≈ 0.6 计数/V | `\|K\| ≤ 5`、`\|B\| ≤ 100`、`R² ≥ 0.90`、≥5 个有效点 |
+| `DPS_Current_Zero_K` | `DpsCal_RunZeroSweep` | 15 点最小二乘 `残差(计数) = K·V + B`，K ≈ 0.6 计数/V | `\|K\| ≤ 5`、`\|B\| ≤ 100`、≥5 个有效点；`R² ≥ 0.90`，或 `R² < 0.90` 但最大绝对残差 ≤1 计数；全平仍判 R |
 | `DPS_Current_Zero_B` | 同上 | 同上截距，默认 0 | 同上 |
 
 注意两点：
@@ -151,7 +186,8 @@ if (IsPowerOn) {
 - 拟合点的定义必须与回调一致：`DPS_Calibrate.c:384` 的 `DpsCal_Zero_I[count] = raw_i + DPS_Current_Original`，即 y 是"扣掉零点之后的残差"，所以 **V=0 那个点不在曲线上**（注释 `DPS_Calibrate.c:271-272`）。
 - 扫描必须先断电泄放，保证起点接近 0V（`DPS_Calibrate.c:345-351`，`osDelay(600)`）；扫描期间 `DpsSafety_SetScanMode(true)` 把 OVP/OCP 阈值放宽 1.5 倍并关闭 SCP（P0-18 之后），全程 `SetTargetCurrent(MAX_OUTPUT_CURRENT)` 放开限流走恒压。
 - 每点先用 `Current > DPS_ZERO_CAL_LOAD_LIMIT(0.20f)` 判"带载"并 `break`（`DPS_Calibrate.c:375`）——带载测出来的零点没有意义。**注意 `Current` 是慢滤波显示值**，判据滞后于真实电流。
-- `DpsCal_FitZeroLine` 要求 `n ≥ 5`（`DPS_Calibrate.c:302`），少于 5 点直接放弃、提示"请移除负载"，**此时不写参数**——"宁可不补偿，也不能把 NaN 存进 uparam.bin"（`DPS_Calibrate.c:296`）。
+- `DpsCal_FitZeroLine` 要求 `n ≥ 5`（`DPS_Calibrate.c:321`），失败返回 `DPS_ZERO_FAIL_*` 标志（P/D/K/B/R 等），**此时不写参数**——"宁可不补偿，也不能把 NaN 存进 uparam.bin"。失败提示改为 `失败，L,P` / `失败，K,B,R:0.987` 这类带原因格式，不再统一显示"请移除负载"。
+- **低漂移板不能只凭 R² 拒绝**：y 只有 0~2 计数时，1 计数量化会把 R² 压低。R 只在 `R²<0.90` 且最大绝对残差 `>1 计数` 时置位；最大残差 `≤1 计数` 时即使 R² 低也通过（1 计数≈3.2mA）。15 点全平（`ss_tot≤0`，R² 无定义）仍判 R，避免把电流通道卡死误当完美零漂（`DPS_Calibrate.c:347-360`）。
 
 ### 4. 总线、任务与时序
 

@@ -35,7 +35,73 @@
     </configurations>
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="14c4b9b0-841e-46f5-a205-cbe1292d72b8" name="更改" comment="" />
+    <list default="true" id="14c4b9b0-841e-46f5-a205-cbe1292d72b8" name="更改" comment="">
+      <change afterPath="$PROJECT_DIR$/UserCode/Gui/gui_anim.c" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/UserCode/Gui/gui_anim.h" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docs/UI_ANIMATION_ROADMAP.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui_anim.md" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/bxfsq.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/cgq.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/dy.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/jiaozhun.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/sbq.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/sz.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/wyb.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/图标/xinxi.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/图片与字体/小工具/图片转换/图片转rgb565.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/AGENTS.md" beforeDir="false" afterPath="$PROJECT_DIR$/AGENTS.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/AWG_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/AWG_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/CalCommon.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/CalCommon.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/CalCommon.h" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/CalCommon.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_A_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_A_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_R_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_R_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_V_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DMM_V_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DPS_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DPS_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DSO_Calibrate.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Algorithm/calibrate/DSO_Calibrate.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Gui/gui.h" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Gui/gui.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Gui/gui_core.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Gui/gui_core.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Gui/gui_home.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Gui/gui_home.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Gui/gui_settings.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Gui/gui_settings.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/AwgTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/AwgTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/CalibrateTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/CalibrateTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/DmmCoreTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/DmmCoreTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/DpsCoreTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/DpsCoreTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/DsoTask/DsoCoreTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/DsoTask/DsoCoreTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/APP/PdTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/APP/PdTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/PageSelectTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/PageSelectTask.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/UserCode/Task/UserTask.h" beforeDir="false" afterPath="$PROJECT_DIR$/UserCode/Task/UserTask.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/ARCHITECTURE.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/ARCHITECTURE.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/INDEX.json" beforeDir="false" afterPath="$PROJECT_DIR$/docs/INDEX.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/AWG_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/AWG_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/CalCommon.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/CalCommon.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_A_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_A_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_R_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_R_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_V_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/DMM_V_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/DPS_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/DPS_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Algorithm/DSO_Calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Algorithm/DSO_Calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Gui/gui.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Gui/gui_core.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui_core.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Gui/gui_diag.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui_diag.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Gui/gui_home.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui_home.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Gui/gui_settings.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Gui/gui_settings.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/AwgTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/AwgTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/CalibrateTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/CalibrateTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/DmmCoreTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/DmmCoreTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/DpsCoreTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/DpsCoreTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/DsoCoreTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/DsoCoreTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/PdTask.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/PdTask.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/UserCode/Task/UserTask.h.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/UserCode/Task/UserTask.h.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/_constraints_calibrate.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/_constraints_calibrate.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/_constraints_dmm_awg_pd.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/_constraints_dmm_awg_pd.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/_constraints_dps.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/_constraints_dps.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/_constraints_dso.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/_constraints_dso.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/docs/_constraints_gui.md" beforeDir="false" afterPath="$PROJECT_DIR$/docs/_constraints_gui.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/字体/Mono5x7_gen.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/字体/bin/Mono5x7.bin" beforeDir="false" afterPath="$PROJECT_DIR$/图片与字体/font/Mono5x7.bin" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/字体/bin/NotoMono10x14.bin" beforeDir="false" afterPath="$PROJECT_DIR$/图片与字体/font/NotoMono10x14.bin" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -113,6 +179,7 @@
   &quot;keyToString&quot;: {
     &quot;CidrDebugProfileConversion&quot;: &quot;true&quot;,
     &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;OpenOCD 下载并运行.XM_Power_Kit.executor&quot;: &quot;Debug&quot;,
     &quot;RunOnceActivity.RadMigrateCodeStyle&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.cidr.known.project.marker&quot;: &quot;true&quot;,
@@ -130,7 +197,7 @@
     &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
     &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
     &quot;python.packages.toolwindow.project.migrated.to.right.top.v2&quot;: &quot;true&quot;,
-    &quot;settings.editor.selected.configurable&quot;: &quot;org.jetbrains.plugins.github.ui.GithubSettingsConfigurable&quot;
+    &quot;settings.editor.selected.configurable&quot;: &quot;com.jetbrains.cidr.embedded.config&quot;
   }
 }</component>
   <component name="RunManager" selected="OpenOCD 下载并运行.XM_Power_Kit">
@@ -155,11 +222,6 @@
       </method>
     </configuration>
     <configuration name="XM_Power_Kit_Boot" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="XM_Power_Kit" TARGET_NAME="XM_Power_Kit_Boot" CONFIG_NAME="Debug - Debug" RUN_TARGET_PROJECT_NAME="XM_Power_Kit" RUN_TARGET_NAME="XM_Power_Kit_Boot">
-      <method v="2">
-        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
-      </method>
-    </configuration>
-    <configuration default="true" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
       <method v="2">
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
@@ -196,9 +258,16 @@
         &quot;cmake&quot;: &quot;CMakeBuildProfile:Debug - Debug&quot;
       },
       &quot;second&quot;: &quot;1840ce36-a57f-40e8-9c96-0ebbf1766545&quot;
+    },
+    {
+      &quot;first&quot;: {
+        &quot;##RUN_CONFIGURATION##&quot;: &quot;OpenOCD 下载并运行.XM_Power_Kit&quot;,
+        &quot;cmake&quot;: &quot;CMakeBuildProfile:Release - Release&quot;
+      },
+      &quot;second&quot;: &quot;1840ce36-a57f-40e8-9c96-0ebbf1766545&quot;
     }
   ],
-  &quot;modificationCount&quot;: 4
+  &quot;modificationCount&quot;: 8
 }</component>
   <component name="TaskManager">
     <task active="true" id="Default" summary="默认任务">

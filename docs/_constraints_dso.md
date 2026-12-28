@@ -96,3 +96,9 @@
 | 51 | 暂停/恢复、进/出设置页的 UI 都要成对处理（`Dso_RestartAcquisition` ↔ `Dso_ResumeRunning`） | `DsoCoreTask.c:1424-1430`、`DsoCoreTask.c:1587-1593` |
 | 52 | 退出示波器必须 `DSO_ADC_DeInit` 并清 `ADC_CCR.MULTI/DMA/DDS`，把 ADC1 还给 DPS/DMM | `DsoCoreTask.c:1280-1283`、`DsoCoreTask.c:1307-1308` |
 | 53 | 刷新周期（TIM11）上限别超过约 500ms 级，否则主循环静默看门狗（50 圈 ≈ 500ms）会误判停摆 | `DsoCoreTask.c:392`、`DsoSources.c:35` |
+
+## 九、界面动效（Phase 4 第二批）
+
+- 设置项选中高亮由 `dso_sel_anim_tick` 在 `Start_DsoCoreTask` 每轮（仅 `DSO_PAGE_SETTING`）驱动；tick 必须用 `osKernelGetTickCount()` 的时间戳，不能改成逐帧累计。
+- 选中色 `0xf3c0` / 普通色 `0xffff` / 顶栏底色 `0x1082` 已写在 `DsoCoreTask.c` 的常量里；改顶栏配色要同步改这三处，动画帧只重画对应项的小矩形。
+- 值变化（上下键改时基/档位/边沿/触发模式/耦合）前先 `dso_sel_anim_stop` 再静态重画；进入设置页直接选中默认时基，MODE 长按退出时先 `finish` 再把当前项恢复普通色；整页 `DrawDsoMainBasicElement` 开头 `stop`。

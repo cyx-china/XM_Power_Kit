@@ -21,7 +21,7 @@
 | `.on_enter` | 成员 `void (*)(void)` | `gui.h:58` | 切换到本页后调用；可为 NULL（NULL 时框架改调 `on_draw`，见 `gui_core.c:32-36`） |
 | `.on_exit` | 成员 `void (*)(void)` | `gui.h:59` | 离开本页之前调用；可为 NULL |
 | `.on_key` | 成员 `void (*)(GuiKey_t)` | `gui.h:60` | 按键回调；可为 NULL |
-| `.on_tick` | 成员 `void (*)(uint32_t now_ms)` | `gui.h:61` | 周期回调，约 10ms 一次（即 GuiTask 每轮一次），可为 NULL；目前只有设置页实现 |
+| `.on_tick` | 成员 `void (*)(uint32_t now_ms)` | `gui.h:61` | 周期回调，约 10ms 一次（即 GuiTask 每轮一次），可为 NULL；目前主界面（焦点框动画）与设置页（去抖/提示/焦点条）实现 |
 | `.on_draw` | 成员 `void (*)(void)` | `gui.h:62` | 整屏重绘本页；`Gui_Redraw`/`Gui_Init` 都打到它 |
 
 > 注意：结构体是**按位置**定义的普通 struct，页面里用指定初始化器（`.on_enter = ...`）赋值，
@@ -69,6 +69,8 @@
 | `Gui_TextRight` | 函数 | `gui.h:86` | 右对齐文字 |
 | `Gui_Slider` | 函数 | `gui.h:89` | 进度条（轨道 + 填充 + 圆头） |
 | `Gui_Switch` | 函数 | `gui.h:91` | 胶囊开关 |
+| `Gui_SliderState` | 函数 | `gui.h:94` | 进度条状态版（0~1000，供动画逐帧绘制）；`Gui_Slider` 是它的薄包装 |
+| `Gui_SwitchState` | 函数 | `gui.h:96` | 开关状态版（0~1000 滑块位置与胶囊颜色插值）；`Gui_Switch` 是它的薄包装 |
 
 实现全部在 [gui_core](gui_core.md)。
 
@@ -126,6 +128,8 @@
 - 依赖：`font.h`、`images.h`、`lcd_draw_api.h`、`ui_fonts.h`（`gui.h:21-23,43`）
 - 被依赖：[gui_core](gui_core.md)、[gui_home](gui_home.md)、[gui_settings](gui_settings.md)、
   [gui_about](gui_about.md)、[gui_diag](gui_diag.md)、[GuiTask](../Task/GuiTask.md)
+
+> 动效缓动层独立为 [gui_anim](gui_anim.md)，不由 `gui.h` 导出；页面需要时自行包含。
 
 ## 五、约束与陷阱
 

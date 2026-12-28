@@ -36,11 +36,11 @@
 | 函数 | 位置 | 作用 |
 |---|---|---|
 | `static gui_activate(const GuiScreen *screen)` | `gui_core.c:18` | 统一的切换收尾：同页只调 `on_draw`；否则先调旧页 `on_exit`、换 `s_current`、再调新页 `on_enter`（`on_enter` 为 NULL 时改调 `on_draw`）。`screen` 为 NULL 直接返回，**不改变任何状态** |
-| `Gui_Init(void)` | `gui_core.c:39` | `s_depth=0`、`s_current=NULL` → `Gui_Clear(GUI_COL_BG)` 投递整屏清色 → 进入 `gui_screen_home`。因 `s_current` 先置 NULL，home 的 `on_exit` 不会被调用 |
+| `Gui_Init(void)` | `gui_core.c:39` | `s_depth=0`、`s_current=NULL` → `Gui_Clear(GUI_COL_BG)` 投递整屏清色 → 进入 `gui_screen_home` |
 | `Gui_Navigate(const GuiScreen *screen)` | `gui_core.c:46` | 把**当前页**（可能为 NULL）压栈后进入新页。深度未满才压栈，满了**静默不压**仍会切换——此时 `Gui_Back` 会少返回一层 |
 | `Gui_Back(void)` | `gui_core.c:56` | 循环弹栈，跳过 NULL 帧，找到第一个非 NULL 的父页就 `gui_activate` 并返回；整个栈都是 NULL 则回首页 `gui_screen_home` |
 | `Gui_Dispatch(GuiKey_t key)` | `gui_core.c:67` | `key==GUI_KEY_NONE` 或 `s_current==NULL` 直接丢弃；否则同步调 `s_current->on_key(key)`。（文件范围为界，不在 ISR 中调用） |
-| `Gui_Tick(uint32_t now_ms)` | `gui_core.c:76` | 同步调 `s_current->on_tick(now_ms)`；`now_ms` 由调用方取 `osKernelGetTickCount()`。目前只有设置页用它做 600ms 保存去抖与 1200ms 提示条计时 |
+| `Gui_Tick(uint32_t now_ms)` | `gui_core.c:76` | 同步调 `s_current->on_tick(now_ms)`；`now_ms` 由调用方取 `osKernelGetTickCount()`。目前主界面与设置页用 `on_tick` 做焦点/控件/保存/提示条等动画与计时 |
 | `Gui_Redraw(void)` | `gui_core.c:82` | 同步调 `s_current->on_draw()`。**注意它是同步执行的**：在 `Resume_GuiTask` 里调用时 GUI 任务刚恢复，重绘由 GUI 任务自己跑完 |
 
 ### 3.2 绘制助手（全部只入队，不等待上屏）
@@ -56,13 +56,16 @@
 | `Gui_Text(x,y,text,font,color,bg)` | `gui_core.c:150` | `text` 为 NULL 或空串直接返回（不发命令）；否则 `lcd_draw_string(x,y,text,font,color,bg,spacing=0)`。字符串会被 [lcd_draw_api](../Drivers/lcd_draw_api.md) 拷进 48 字节命令块，超过 47 字符被截断 |
 | `Gui_TextCenter(cx,y,text,font,color,bg)` | `gui_core.c:158` | `x = cx - Gui_TextWidth/2`（下溢时钳 0）后调 `Gui_Text` |
 | `Gui_TextRight(x_right,y,text,font,color,bg)` | `gui_core.c:165` | `x = x_right - Gui_TextWidth`（下溢时钳 0）后调 `Gui_Text` |
-| `Gui_Slider(x1,y,w,h,percent,track,fill)` | `gui_core.c:173` | `percent` 钳到 0~100；先画满轨道圆角矩形，再按 `w*percent/100` 画填充；填充宽度 `< h` 时强制等于 `h`（至少露出一个圆头，所以 percent=0 仍会画一小段填充） |
-| `Gui_Switch(x,y,w,h,on)` | `gui_core.c:194` | 胶囊底（on=主题蓝，off=RGB(42,58,94)）+ 白色实心圆滑块（半径 `h/2-2`），滑块在右为开、在左为关 |
+| `Gui_SliderState(x1,y,w,h,state_permille,track,fill)` | `gui_core.c:174` | 状态 0~1000 的进度条：先画满轨道圆角矩形，再按 `w*state/1000` 画填充；填充宽度 `< h` 时强制等于 `h`（至少露出圆头），并钳到不超过 `w` |
+| `Gui_Slider(x1,y,w,h,percent,track,fill)` | `gui_core.c:197` | `percent` 钳到 0~100 后转发 `Gui_SliderState(percent*10)`；行为与旧接口一致 |
+| `Gui_SwitchState(x,y,w,h,state_permille)` | `gui_core.c:207` | 状态 0~1000：胶囊颜色在 off=RGB(42,58,94) 与主题蓝间插值，白色滑块圆心从左/右端点按状态插值 |
+| `Gui_Switch(x,y,w,h,on)` | `gui_core.c:224` | 转发 `Gui_SwitchState(on?1000:0)` |
 
 ## 四、依赖关系
 
 - 依赖：[lcd_draw_api](../Drivers/lcd_draw_api.md)（`lcd_draw_clear_screen` / `lcd_draw_rect` /
-  `lcd_draw_round_rect` / `lcd_draw_line` / `lcd_draw_string` / `lcd_draw_circle`）、`font.h`
+  `lcd_draw_round_rect` / `lcd_draw_line` / `lcd_draw_string` / `lcd_draw_circle`）、`font.h`、
+  [gui_anim](gui_anim.md)（`Gui_SwitchState` / `Gui_SliderState` 的颜色/坐标插值）
 - 被依赖：[GuiTask](../Task/GuiTask.md)（`Gui_Init`/`Gui_Dispatch`/`Gui_Tick`/`Gui_Redraw`）、
   [gui_home](gui_home.md)、[gui_settings](gui_settings.md)、[gui_about](gui_about.md)、[gui_diag](gui_diag.md)（全部绘制助手 + `Gui_Navigate`/`Gui_Back`）
 
@@ -107,8 +110,8 @@ GUI 自己的分发路径：`gui_task.c:79-85` → `gui_from_event`（`gui_task.
 
 ## 六、待确认
 
-- `Gui_Slider` 在 `percent=0` 且 `h>w` 时 `fill_w=h` 可能超过 `x1+w`，绘制到轨道外；目前调用点
-  （设置页滑条 `w=SET_ROW_W-28≈247`，`h=8`）不会触发。
+- `Gui_SliderState` 的 `fill_w` 已额外钳到不超过 `w`（解决旧注释里 `h>w` 时绘制到轨道外的问题）。
+- **动画控件必须用 `Gui_SliderState` / `Gui_SwitchState`**：按整数 percent 或 bool 重画只能得到终态；状态版才能逐帧插值。
 - `Gui_RoundFrame` 若 `x1 < i`（`i` 为 thickness 循环变量）时 `x1+i` 仍正确，但 `x2-i < 0` 的 `uint16_t`
   下溢没有被防护；页面里焦点框 x1 最小为 6（`SET_ROW_X0-2`），实际安全。
 - 文件头注释声称"约 10ms 一次"的 `on_tick`，实际周期是 GuiTask 循环周期：队列 10ms 超时 + 处理时间，

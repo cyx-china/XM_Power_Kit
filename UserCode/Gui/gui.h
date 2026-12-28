@@ -90,6 +90,10 @@ void Gui_TextRight(uint16_t x_right, uint16_t y, const char *text, const FontInf
 void Gui_Slider(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint8_t percent,
                 uint16_t track_color, uint16_t fill_color);
 void Gui_Switch(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool on);
+/* 0~1000 状态版：供动画逐帧绘制；现有 percent / bool 版本是它们的薄包装 */
+void Gui_SliderState(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint16_t state_permille,
+                     uint16_t track_color, uint16_t fill_color);
+void Gui_SwitchState(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t state_permille);
 
 extern const GuiScreen gui_screen_home;
 extern const GuiScreen gui_screen_settings;

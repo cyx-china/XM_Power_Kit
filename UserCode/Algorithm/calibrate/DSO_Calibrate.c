@@ -177,13 +177,13 @@ static bool CalibrateSingleStep(const CalStep_t *step) {
 
         fmt_fixed(Current_Voltage_str, sizeof(Current_Voltage_str), DSO_CAL_VOLTAGE, 3, 6, FMT_SIGN | FMT_ZERO_PAD);
         lcd_draw_string(58,90,Current_Voltage_str, &DIN_Medium32x48,0xeb0c,0x0000,2);
-        osDelay(100);
+        Cal_BusyDelay(100U);
 
         if ((osKernelGetTickCount() - start_tick) > DSO_CAL_STEP_TIMEOUT_MS) {
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"校准超时，请检查信号源与接线", &yahei16x16,0xF800,0x29a7,1);
-            osDelay(1500);
+            Cal_BusyDelay(1500U);
             return false;
         }
     }
@@ -192,7 +192,7 @@ static bool CalibrateSingleStep(const CalStep_t *step) {
     lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
     snprintf(buf, sizeof(buf), "%s档校准完成！", step->step_name);
     lcd_draw_string(25,165, buf, &yahei16x16,0xdf3c,0x29a7,1);
-    osDelay(1000);
+    Cal_BusyDelay(1000U);
     return true;
 }
 
@@ -203,11 +203,15 @@ static void DsoCal_Origin_Main_handler(KeyEventMsg_t msg) {
         if (!Is_Origin_Cal) {
             Is_Origin_Cal = true;
             Is_Busy = true;
+            Cal_BusyStart(CAL_STEP_NUM);
             // 循环执行所有校准步骤；任一步失败（超时）就整体中止，停在原点页等待重试
             bool ok = true;
             for (int i = 0; i < CAL_STEP_NUM; i++) {
+                Cal_BusyProgress((uint16_t) i, CAL_STEP_NUM);
                 if (!CalibrateSingleStep(&cal_steps[i])) { ok = false; break; }
+                Cal_BusyProgress((uint16_t) (i + 1), CAL_STEP_NUM);
             }
+            Cal_BusyStop();
             if (!ok) {
                 Is_Busy = false;
                 Is_Origin_Cal = false;
@@ -230,6 +234,7 @@ static void DsoCal_Origin_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_string(28, 52, "原点校准", &yahei16x16, 0xFFFF, 0x632C, 2);
             lcd_draw_round_rect(115,47,205,73,8,0x048A,1);
             lcd_draw_string(125, 52, "分压校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+            Cal_ProgressPulse(1U);
 
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
@@ -255,17 +260,18 @@ static void DsoCal_Divider_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"开始校准分压！", &yahei16x16,0xdf3c,0x29a7,1);
+            Cal_BusyStart(0U);
             WaveGen_DC(1000,0,1.5f,0);  // 生成1.5V的
-            osDelay(1000);
+            Cal_BusyDelay(1000U);
 
             fmt_fixed(Current_Voltage_str, sizeof(Current_Voltage_str), DSO_CAL_VOLTAGE, 3, 6, FMT_SIGN | FMT_ZERO_PAD);
             lcd_draw_string(58,90,Current_Voltage_str, &DIN_Medium32x48,0xeb0c,0x0000,2);
 
             float voltage = DSO_CAL_VOLTAGE - 1.65f;    // 记录x1时的电压
-            osDelay(1000);
+            Cal_BusyDelay(1000U);
             OSC_Attenuation_Ctrl(Attenuation_5);                  // 5倍衰减
 
-            osDelay(1000);
+            Cal_BusyDelay(1000U);
 
 
             float voltage_div5 = DSO_CAL_VOLTAGE - 1.65f;    // 记录5倍衰减时的电压
@@ -276,6 +282,7 @@ static void DsoCal_Divider_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"分压校准完成！单击进入下一项", &yahei16x16,0xdf3c,0x29a7,1);
 
+            Cal_BusyStop();
             Is_Busy = false;
             return;
         }
@@ -287,6 +294,7 @@ static void DsoCal_Divider_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_string(125, 52, "分压校准", &yahei16x16, 0xDEFB, 0x632C, 2);
             lcd_draw_round_rect(212,47,302,73,8,0x048A,1);
             lcd_draw_string(222, 52, "放大校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+            Cal_ProgressPulse(2U);
 
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
@@ -352,7 +360,7 @@ static void CalibrateSingleGainStep(const GainCalStep_t *step) {
     lcd_draw_string(25, 165, buf, &yahei16x16, 0xdf3c, 0x29a7, 1);
 
     // 4. 等待信号稳定
-    osDelay(100);
+    Cal_BusyDelay(100U);
 
     // 6. 计算实际放大倍数
     float actual_gain = CalculateActualGain(DSO_AVG_ADC_VAL, step->dac_voltage);
@@ -369,7 +377,7 @@ static void CalibrateSingleGainStep(const GainCalStep_t *step) {
     lcd_draw_round_rect(15, 158, 305, 188, 8, 0x632C, 0);
     snprintf(buf, sizeof(buf), "%s档校准完成！", step->step_name);
     lcd_draw_string(25, 165, buf, &yahei16x16, 0xdf3c, 0x29a7, 1);
-    osDelay(1000);
+    Cal_BusyDelay(1000U);
 }
 
 bool Is_Magnify_Cal = false;
@@ -382,16 +390,20 @@ static void DsoCal_Magnify_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"开始校准放大！", &yahei16x16,0xdf3c,0x29a7,1);
-            osDelay(1000);
+            Cal_BusyStart(GAIN_CAL_STEP_NUM);
+            Cal_BusyDelay(1000U);
 
             for (int i = 0; i < GAIN_CAL_STEP_NUM; i++) {
+                Cal_BusyProgress((uint16_t) i, GAIN_CAL_STEP_NUM);
                 CalibrateSingleGainStep(&gain_cal_steps[i]);
+                Cal_BusyProgress((uint16_t) (i + 1), GAIN_CAL_STEP_NUM);
             }
 
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"校准完成！", &yahei16x16,0xdf3c,0x29a7,1);
 
+            Cal_BusyStop();
             Is_Busy = false;
             return;
         }
@@ -399,11 +411,11 @@ static void DsoCal_Magnify_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"正在保存", &yahei16x16,0xdf3c,0x29a7,1);
-            osDelay(500);
+            Cal_BusyDelay(500U);
 
             if (Cal_SaveParamsChecked()) {                                         // 保存并检查返回值
                 Cal_ShowMessage("保存成功！", 0xdf3c);
-                osDelay(100);
+                Cal_BusyDelay(100U);
             }
             Calibrate_ReturnToMain();   // 返回主界面
         }

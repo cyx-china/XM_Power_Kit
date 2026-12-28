@@ -26,6 +26,7 @@
 #include "os_handles.h"
 #include "ST7789.h"
 #include "wave_generator.h"
+#include "gui_anim.h"
 
 /************************ 全局宏定义 ************************/
 // 波形总数、左侧栏每页显示数
@@ -265,6 +266,109 @@ static void DrawIndiccateBox(bool is_output);                                   
 static void GenerateWave(WaveCursor_e wave_idx);                                    // 生成指定波形
 static void calc_render_params(WaveCursor_e p, uint8_t *out_top, uint8_t *out_rel); // 计算列表渲染参数
 
+/* 参数选择页焦点框：旧框淡回参数底色，新框淡入标题色 */
+#define AWG_FOCUS_MS        150U
+#define AWG_FOCUS_STEP_MS   20U
+static GuiAnim_t s_awg_focus_anim;
+static bool s_awg_focus_anim_active = false;
+static uint8_t s_awg_focus_from = 0U;
+static uint8_t s_awg_focus_to = 0U;
+
+static void awg_focus_draw(uint8_t index, uint16_t color) {
+    uint16_t y_start = (uint16_t) (PARAM_ROW_START_Y + index * PARAM_ROW_HEIGHT - 3);
+
+    lcd_draw_round_rect(100, y_start, 303, (uint16_t) (y_start + 23U), 12, color, 0);
+}
+
+static void awg_focus_anim_stop(void) {
+    s_awg_focus_anim_active = false;
+    Gui_Anim_Stop(&s_awg_focus_anim);
+}
+
+static void awg_focus_anim_finish(void) {
+    if (!s_awg_focus_anim_active) {
+        return;
+    }
+    awg_focus_draw(s_awg_focus_from, COLOR_PARAM_BG);
+    awg_focus_draw(s_awg_focus_to, COLOR_TITLE_TEXT);
+    awg_focus_anim_stop();
+}
+
+static void awg_focus_anim_start(uint8_t from, uint8_t to) {
+    if (from == to) {
+        return;
+    }
+    if (s_awg_focus_anim_active) {
+        awg_focus_anim_finish();
+    }
+    s_awg_focus_from = from;
+    s_awg_focus_to = to;
+    Gui_Anim_Start(&s_awg_focus_anim, osKernelGetTickCount(),
+                   AWG_FOCUS_MS, AWG_FOCUS_STEP_MS);
+    s_awg_focus_anim_active = true;
+}
+
+static void awg_focus_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool finished = false;
+
+    if (!s_awg_focus_anim_active ||
+        !Gui_Anim_Poll(&s_awg_focus_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    awg_focus_draw(s_awg_focus_from,
+                   Gui_Anim_LerpColor565(COLOR_TITLE_TEXT, COLOR_PARAM_BG, progress));
+    awg_focus_draw(s_awg_focus_to,
+                   Gui_Anim_LerpColor565(COLOR_PARAM_BG, COLOR_TITLE_TEXT, progress));
+    if (finished) {
+        s_awg_focus_anim_active = false;
+    }
+}
+
+/* 波形预览切换：新图立即上屏，只在预览框外圈做一次高亮边线淡出（图不被遮挡） */
+#define AWG_PREVIEW_ANIM_MS        180U
+#define AWG_PREVIEW_ANIM_STEP_MS   20U
+#define AWG_PREVIEW_HI             0xef7dU
+static GuiAnim_t s_awg_preview_anim;
+static bool s_awg_preview_anim_active = false;
+
+static void awg_preview_draw(uint16_t color) {
+    lcd_draw_round_rect((uint16_t) (WAVE_PREVIEW_X_START + 1U), (uint16_t) (WAVE_PREVIEW_Y_START + 1U),
+                        (uint16_t) (WAVE_PREVIEW_X_END - 1U), (uint16_t) (WAVE_PREVIEW_Y_END - 1U),
+                        8U, color, 0);
+    lcd_draw_round_rect((uint16_t) (WAVE_PREVIEW_X_START + 2U), (uint16_t) (WAVE_PREVIEW_Y_START + 2U),
+                        (uint16_t) (WAVE_PREVIEW_X_END - 2U), (uint16_t) (WAVE_PREVIEW_Y_END - 2U),
+                        8U, color, 0);
+}
+
+static void awg_preview_anim_stop(void) {
+    s_awg_preview_anim_active = false;
+    Gui_Anim_Stop(&s_awg_preview_anim);
+}
+
+static void awg_preview_anim_start(void) {
+    if (s_awg_preview_anim_active) {
+        awg_preview_draw(COLOR_WAVE_PREVIEW_BG);
+    }
+    s_awg_preview_anim_active = true;
+    Gui_Anim_Start(&s_awg_preview_anim, osKernelGetTickCount(),
+                   AWG_PREVIEW_ANIM_MS, AWG_PREVIEW_ANIM_STEP_MS);
+    awg_preview_draw(AWG_PREVIEW_HI);
+}
+
+static void awg_preview_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool finished = false;
+    if (!s_awg_preview_anim_active ||
+        !Gui_Anim_Poll(&s_awg_preview_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    awg_preview_draw(Gui_Anim_LerpColor565(AWG_PREVIEW_HI, COLOR_WAVE_PREVIEW_BG, progress));
+    if (finished) {
+        s_awg_preview_anim_active = false;
+    }
+}
+
 /************************ 页面处理函数声明 ************************/
 void awg_main_page_handler(KeyEventMsg_t msg);      // 主界面按键处理
 void param_select_handler(KeyEventMsg_t msg);       // 参数选择页按键处理
@@ -279,6 +383,8 @@ void bias_digit_handler(KeyEventMsg_t msg);         // 偏置编辑页按键处�
  * @note  包括顶栏、背景、左侧栏、预览区、参数区等基础布局
  */
 static void DrawAwgMainBasicElement(void) {
+    awg_focus_anim_stop();
+    awg_preview_anim_stop();
     //绘制顶部状态栏
     lcd_draw_rect(0, 0, SCREEN_WIDTH - 1, TOP_BAR_HEIGHT, COLOR_TOP_BAR_BG, 1);
     lcd_draw_line(0, TOP_BAR_HEIGHT, SCREEN_WIDTH - 1, TOP_BAR_HEIGHT, COLOR_TOP_BAR_LINE);
@@ -530,6 +636,7 @@ void awg_main_page_handler(KeyEventMsg_t msg) {
         DrawLeftColumn(wave_idx, select_idx);
         // 更新波形预览图
         DrawWavePreview(current_wave);
+        awg_preview_anim_start();
     }
 }
 
@@ -553,6 +660,7 @@ void param_select_handler(KeyEventMsg_t msg) {
     }
     // 确认键（长按）：返回主界面
     else if ((msg.key == KEY_SET || msg.key == KEY_ENCODER) && msg.event == KEY_EVENT_LONG_PRESS) {
+        awg_focus_anim_finish();
         // 擦除当前参数的焦点框
         lcd_draw_round_rect(100, PARAM_ROW_START_Y + current_param * PARAM_ROW_HEIGHT - 3, 303,
                             PARAM_ROW_START_Y + current_param * PARAM_ROW_HEIGHT + 20, 12, COLOR_PARAM_BG, 0);
@@ -600,12 +708,8 @@ void param_select_handler(KeyEventMsg_t msg) {
     // 蜂鸣器反馈
     StartBeezer(0);
 
-    // 擦除上一个参数的焦点框
-    lcd_draw_round_rect(100, PARAM_ROW_START_Y + previous_param * PARAM_ROW_HEIGHT - 3, 303,
-                        PARAM_ROW_START_Y + previous_param * PARAM_ROW_HEIGHT + 20, 12, COLOR_PARAM_BG, 0);
-    // 绘制当前参数的焦点框
-    lcd_draw_round_rect(100, PARAM_ROW_START_Y + current_param * PARAM_ROW_HEIGHT - 3, 303,
-                        PARAM_ROW_START_Y + current_param * PARAM_ROW_HEIGHT + 20, 12, COLOR_TITLE_TEXT, 0);
+    // 参数选择焦点：旧框淡出、新框淡入
+    awg_focus_anim_start((uint8_t) previous_param, (uint8_t) current_param);
 }
 
 /**
@@ -687,6 +791,50 @@ static const AwgDigitCtx_t bias_ctx = {
     .prev_page = PAGE_BIAS_DIGIT,
     .bar_x1 = 177, .bar_x2 = 257, .bar_y = 224, .bar_pos = bias_bar_pos,
 };
+
+/* 数位编辑光标：当前数位下方的 10px 横条以 500ms 周期闪烁 */
+#define AWG_DIGIT_BLINK_MS 250U
+static const AwgDigitCtx_t *s_awg_digit_blink_ctx = NULL;
+static uint8_t  s_awg_digit_blink_digit = 0xFFU;
+static bool     s_awg_digit_blink_visible = true;
+static uint32_t s_awg_digit_blink_next = 0U;
+
+static const AwgDigitCtx_t *awg_digit_active_ctx(void) {
+    switch (awg_current_page) {
+        case PAGE_FREQ_DIGIT: return &freq_ctx;
+        case PAGE_DUTY_DIGIT: return &duty_ctx;
+        case PAGE_AMP_DIGIT:  return &amp_ctx;
+        case PAGE_BIAS_DIGIT: return &bias_ctx;
+        default:              return NULL;
+    }
+}
+
+static void awg_digit_cursor_tick(uint32_t now_ms) {
+    const AwgDigitCtx_t *ctx = awg_digit_active_ctx();
+    uint8_t digit;
+
+    if (ctx == NULL) {
+        s_awg_digit_blink_ctx = NULL;
+        s_awg_digit_blink_digit = 0xFFU;
+        return;
+    }
+    digit = *ctx->digit;
+    if ((ctx != s_awg_digit_blink_ctx) || (digit != s_awg_digit_blink_digit)) {
+        s_awg_digit_blink_ctx = ctx;
+        s_awg_digit_blink_digit = digit;
+        s_awg_digit_blink_visible = true;
+        s_awg_digit_blink_next = now_ms + AWG_DIGIT_BLINK_MS;
+        return;
+    }
+    if ((int32_t) (now_ms - s_awg_digit_blink_next) >= 0) {
+        uint16_t bar_x = ctx->bar_pos[digit];
+
+        s_awg_digit_blink_visible = !s_awg_digit_blink_visible;
+        s_awg_digit_blink_next = now_ms + AWG_DIGIT_BLINK_MS;
+        lcd_draw_line(bar_x, ctx->bar_y, (uint16_t) (bar_x + 10U), ctx->bar_y,
+                      s_awg_digit_blink_visible ? 0x87d3 : COLOR_PARAM_BG);
+    }
+}
 
 /**
  * @brief 数位编辑页通用按键处理（频率/占空比/振幅/偏置共用）
@@ -794,11 +942,19 @@ void Start_AwgTask(void *argument) {
     osThreadSuspend(AwgTaskHandle);
 
     for (;;) {
-        // 读取按键事件消息（原来超时给 0，取不到就立刻返回，等于 100% 占着 CPU 空转）
-        if (osMessageQueueGet(KeyEventQueueHandle, &AWG_Keymsg, NULL, osWaitForever) == osOK) {
+        // 读取按键事件消息；20ms 超时用于驱动数位编辑光标闪烁。
+        // 原来超时给 0，取不到就立刻返回，等于 100% 占着 CPU 空转。
+        if (osMessageQueueGet(KeyEventQueueHandle, &AWG_Keymsg, NULL, 20U) == osOK) {
             Wdt_Kick(WDT_AWG);  // 只记录不判定：本任务无按键时长期阻塞在队列上
             // 分发到当前页面的处理函数
             page_handlers[awg_current_page](AWG_Keymsg);
+        }
+        {
+            uint32_t ui_now = osKernelGetTickCount();
+
+            awg_digit_cursor_tick(ui_now);
+            awg_focus_anim_tick(ui_now);
+            awg_preview_anim_tick(ui_now);
         }
     }
 }

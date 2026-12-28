@@ -27,7 +27,7 @@
 - C7 电流零点补偿只在 `IsPowerOn` 为真时生效（输出关闭时套用拟合线会把截距 B 当偏移，推偏零点≈3.2mA）：`UserCode/Task/APP/DpsCoreTask.c:593-600`
 - C8 补偿必须在 IIR 滤波之前做，否则 `Current_PID` 带假电流、恒流环高压误判：`UserCode/Task/APP/DpsCoreTask.c:589-591`
 - C9 扫描取点的 y 必须定义为 `raw_i + DPS_Current_Original`（与回调里的零点定义一致）：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:384`
-- C10 电流零点拟合 `|K| ≤ 5`、`|B| ≤ 100`、`R² ≥ 0.90`、至少 5 个有效点，任一不满足则不写参数：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:302-330`
+- C10 电流零点拟合要求 `|K| ≤ 5`、`|B| ≤ 100`、至少 5 个有效点；`R² < 0.90` 时仅当最大绝对残差 `>1 计数` 才判 R（残差 `≤1 计数` 仍通过）；15 点全平（`ss_tot≤0`）仍判 R；任一失败则不写参数：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:343-360`
 - C11 扫描前必须先断电 + 泄放 600ms（保证起点接近 0V，否则"只升不降"不成立）：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:345-351`
 - C12 扫描期间 `DpsSafety_SetScanMode(true)`，结束后**必须**先 `SetScanMode(false)` 再 `DpsSafety_Reset()`：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:353` / `:396-397`；接口约定见 `UserCode/Task/APP/DpsSafety.h:58`
 - C13 带载（`Current > 0.20f`）的点必须丢弃并中止扫描：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:375`
@@ -91,3 +91,23 @@
 - I5 `UserParam` 每个参数落盘占 4 字节，结构体字段的 `int16` 不省空间：`UserCode/Manager/UserDefineManage.h:95`
 - I6 所有校准入口都注册同一个 `hadc1` 的 `HAL_ADC_CONVERSION_COMPLETE_CB_ID` 回调，重新进入必须重新注册：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:133`、`DSO_Calibrate.c:93`、`DMM_V_Calibrate.c:397`、`DMM_A_Calibrate.c:74`、`DMM_R_Calibrate.c:389`
 - I7 TIM8 频率各页不同（DPS/DSO 64kHz：PSC=149/ARR=14；DMM 三页 20kHz：PSC=0/ARR=7199），跨页不能假设保持：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:136-137`、`DMM_V_Calibrate.c:403-404`
+
+## J. 界面动效（Phase 4 第二批）
+
+- 校准主界面卡片选中边框由 `cal_sel_anim_tick` 在 `Start_CalibrateTask` 每轮（仅 `PAGE_MAIN`）驱动；动画只重描旧/新两张卡片边框，不重画卡片文字/填充。
+- 进入子页、返回 APP 前先 `cal_sel_anim_finish`；`DrawCalMainBasicElement` 整页重画开头 `cal_sel_anim_stop`。选中色 `0xe22c`、普通色 `0x21aa`。
+
+## K. 校准进度与忙碌指示（Phase 4 第四批）
+
+- `Cal_BusyStart/Stop` 必须成对；长等待一律用 `Cal_BusyDelay(ms)`（内部 10ms 片驱动 `Cal_BusyTick`），不能直接 `osDelay`，否则右上角 spinner 和底部进度条冻结。
+- 进度条固定在提示框底部 y=184..185（不遮 y165 的校准提示文字），spinner 固定在右上角 (302,16) 附近；停止时分别用 `0x29a7` / `0x1908` 擦除。离开校准子页、回主菜单前必须先 `Cal_BusyStop` / `Cal_ProgressStop`。
+- 步骤切换只在重画进度框后调用 `Cal_ProgressPulse(0/1/2)`（150ms 描边淡出）；动画只改颜色，不得改写 `*_Page_Current` 或校准值。DPS 自动校准进度按点更新；DPS/DSO 的超时/失败分支也要先停表再返回。
+- 保存路径统一经 `Cal_SaveParamsChecked`：保存/失败提示期间显示 spinner，失败停留 1.5 秒期间用 `Cal_BusyDelay` 保持动画。
+
+## L. DPS 零点扫描失败提示（2026-12-23）
+
+- `DpsCal_RunZeroSweep` 失败时不得再统一显示"请移除负载，按下按钮后自动校准"；必须由 `DpsCal_FormatZeroFailMsg` 按 `DPS_ZERO_FAIL_*` 位显示原因（L 负载/电流超限、C 采样失败、P 点数不足、D 电压跨度小、K 斜率异常、B 截距异常、R 线性度不足并附 R²、S 保存失败、A 入参非法）。
+- 与输出校准一致：提示格式 `失败，L,P` / `失败，K,B,R:0.987`，只显示代码和必要的 R² 千分位，禁止用 `%f`。
+- `DpsCal_FitZeroLine` 必须返回 `uint16_t` 标志并在标志位非 0 时不写 `*K/*B`；成功路径（0）才允许写参数并落盘。负载/采样提前退出只记录原因，成功判定仍保持原逻辑：有效点 ≥5 且拟合、保存均成功才允许进入下一阶段。
+- 零点扫描失败时必须在失败提示后写 `0:/dps_zero_fail.csv`（覆盖旧文件），恒 15 行，列为 `point,target_V,measured_V,residual_count,current_A,n_samples,status,fail_flags,fail_reason,r2`；状态用 `OK/LOAD/CAPTURE/NOT_RUN`，失败点标记 `LOAD`/`CAPTURE`，未执行点只保留目标电压。写入整段必须 `FsGuard_Take`/Give，`f_close` 失败要反映到 UI（`W`），不能静默当作已保存。
+- 日志只能使用 `fmt_fixed` 等定点格式化，禁止 `%f`；`DpsCal_Zero_Cur` 记录切档判断前的显示电流，`residual_count` 记录 `raw_i + DPS_Current_Original`，不要改变原扫描/拟合顺序。

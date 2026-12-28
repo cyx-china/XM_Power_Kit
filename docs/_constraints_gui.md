@@ -29,7 +29,7 @@
 - **整屏重绘 + 局部刷新，双模型共存**，没有脏矩形/缓冲。
   - 整屏：`Gui_Clear` → 全页重画，入口 `home_on_enter`（`gui_home.c:150`）、`set_draw_all`（`gui_settings.c:583`）、
     `Gui_Redraw`（`gui_core.c:82`）、`Resume_GuiTask`（`gui_task.c:107`）、方向切换后（`gui_settings.c:264,270`）。
-  - 局部：只重画受影响卡片/行，`home_move`（`gui_home.c:127-128`）、`set_focus_move`（`gui_settings.c:660-661`）、
+  - 局部：只重画受影响卡片/行（Rel.0017 动效起：主界面焦点切换只重画标签+焦点框，设置页焦点切换只移动左侧焦点条），`home_move`、`set_focus_move`、
     `set_step`（`gui_settings.c:685`）、`set_draw_row`（`gui_settings.c:312`）。
   - 局部刷新的正确性依赖"先刷底色再画内容"的擦除区足够大：首页外扩 3px/2px（`gui_home.c:69-70`），
     设置页行外扩 2px（`gui_settings.c:348-349`）。焦点框或圆角参数变大时必须同步扩大擦除区。
@@ -78,3 +78,29 @@
   （`gui_diag.c:45-58`）。
 - 设置页直接操作 `htim9` CH1（蜂鸣器 CCR，`gui_settings.c:235,238,504`）与 `LCD_WR_CMD`（`gui_settings.c:227,229,497`）。
 - GUI 目录所有函数都只能在任务上下文调用（内部会阻塞取命令块），禁止放进 ISR。
+
+## 八、动效（Rel.0017）
+
+- 动画状态一律用 `GuiAnim_t`（`gui_anim.c/.h`），进度由 `osKernelGetTickCount()` 时间戳计算，**不得逐帧累加**；`Gui_Tick` 周期不是严格 10ms。
+- 主界面焦点框只做 `GUI_COL_ACCENT ↔ GUI_COL_BG` 的颜色淡出/淡入，**不跨卡片滑动、不重画图标**：擦除边界只能落在卡片外圈的背景区，否则会破坏图标/文字。快速移动时先擦两个过渡框再重新开始（retarget），不要排队。
+- 设置页焦点指示是左侧 x=2..5 的 4×32px 竖条（`gui_settings.c` `set_draw_focus_bar`），动画帧只擦/画该竖条；竖条不得超出 `SET_ROW_X0=8` 左侧空白，否则擦除会破坏行卡片内容。滚动/整屏重绘时直接停表并画最终位置。
+- 整屏重绘、离开页面、方向/颜色翻转后必须停止/重置动画状态；动画完成帧必须绘制最终颜色/位置，不能依赖下一帧。
+- 动画每帧仍走现有阻塞式 `lcd_draw_*`；命令池仍只有 16 块，若后续实测动画背压影响按键，优先加“非阻塞/丢帧”发送接口，而不是加大命令池或阻塞等待。
+- 安全相关提示（DPS 保护、故障、初始化错误）不得加入场延迟动画。
+- **滑条/开关动画必须用 `Gui_SliderState` / `Gui_SwitchState`（0~1000）**：`Gui_Slider` / `Gui_Switch` 只是终态薄包装（`gui_core.c`）。每帧只重画控件本体的轨道+填充或胶囊+滑块，不要为了动画重画整行；控件动画同一时刻只保留一个（`gui_settings.c` `s_ctrl_anim`）。
+- **弹层打开/关闭动画**（`gui_settings.c` `s_popup_anim` / `s_confirm_anim`）：打开 0→1000、关闭从当前进度→0（200ms、20ms/步）；关闭期间 `set_popup_closing`/`s_confirm_closing` 会挡住 `set_on_key`，淡出结束才执行 `*_close_apply` 并重绘整页。`set_repaint`/`set_draw_all` 必须先停动画再画终态面板，不要留下活动动画在下一 tick 覆盖新画面。
+- **Toast 动画**：入场/退场 150ms（20ms/步）；`set_draw_toast()` 必须按 `s_toast_progress` 画，不能直接画终态；淡出结束才清 `s_toast_on` 并整屏恢复底层。Toast tick 在 popup/confirm 打开且无动画时需补画覆盖层终态，保持“body → toast → popup/confirm”的遮挡顺序。
+- **列表滚动动画**：160ms、40ms/步，每帧重绘所有可见行（含焦点条/toast/覆盖层）；命令量远高于单个控件，若上板实测卡顿优先减少帧数/拉长 step。新的按键必须先 `set_scroll_finish` 落到终态再处理；中间偏移下顶部/底部被裁的行必须按 `set_row_height` 裁切（标题行留 `GUI_COL_BG`、不画被裁文字），禁止在屏幕外写图元。
+- **滚动帧禁止整块刷底色**：必须使用 `set_draw_body_scroll`（`set_draw_body_impl(false)`），只清左侧焦点条列 + top/bottom 各 4px；卡片行不再先清整行背景，只清上方 4px 缝隙后直接画圆角卡片覆盖旧内容；否则每帧 `Gui_Fill(0,36,319,239,BG)` 会造成明显整屏闪暗（上板反馈的闪烁根因）。
+- **数字编辑光标闪烁**（DPS `dps_digit_cursor_tick` / AWG `awg_digit_cursor_tick`）：250ms 周期，进入编辑页/切换数位重置为点亮；擦除色必须等于该页背景色（DPS 0x29a7、AWG `COLOR_PARAM_BG`），否则会留下亮线/暗块。AWG 任务队列等待必须是 20ms 级超时（用于驱动闪烁），不能为 0 也不能是 `osWaitForever`。
+
+## 九、APP 动效统一约定（Phase 4）
+
+- **每个 APP 在自身主循环用 `osKernelGetTickCount()` 驱动动画 tick**（DPS/AWG/DSO/DMM/PD/校准），不在按键处理里逐帧画；动画帧只重画发生变化的旧/新两个小元素，禁止整屏/整行擦除。
+- **选择/焦点/选中高亮动画**（DPS 焦点框与快速设置项、AWG 参数焦点框、DSO 设置项、DMM 模式框、PD 档位块、校准卡片边框）在新选择到来时先 `finish` 上一段动画再重开；全页重绘/恢复页面时 `stop`；值变化时先停表再静态重画，避免半透明色覆盖新值或旧高亮残留。
+- **尺寸/颜色必须来自源码常量**：DSO `0xf3c0/0xffff/0x1082`、DMM `0x3c38/0x1908/0x21aa/0xffff/0x8c51`、PD `PD_COL_ACC/PD_COL_CHIP/PD_COL_DIM`、校准 `0xe22c/0x21aa`；改 UI 配色时同步改动画端点，不要另抄一份临时颜色。
+- **安全/保护/故障提示不以动画为前置条件**：DPS 保护、电源故障、初始化错误必须立即显示；动画不得抢在这些提示上屏之前执行。
+- **状态/告警文字立即更新**：PD 状态行等文字必须立即换成新状态，只允许文字颜色做过渡；DMM 自动量程提示只脉冲量程框文字/边框（150ms），不改读数与切档时序。
+- **过渡不是状态**：动画只改变绘制颜色/位置，不得改写 `s_sel`、`current_option`、`dso_current_setting`、`CAL_current_page` 等逻辑状态；这些状态仍由按键处理同步更新。
+- **关键提示首帧优先**：DPS 保护框先完整画保护码/说明/警示条，之后才启动上下 2px 边线高亮淡出；禁止把保护框做成滑入或任何延迟首帧的动画。AWG 预览同理，先画新图，只在预览框外围做边线淡出，不覆盖图像。
+- **忙碌动画不能靠阻塞等待自动出帧**：校准长等待必须用 `Cal_BusyDelay`（内部 `Cal_BusyTick`），`Cal_BusyStart/Stop` 成对；停止/整页重画/回主菜单前停止 busy 与 progress，避免 spinner/进度条残留。progress 条只画在提示框底部 y=184..185，不压提示文字。

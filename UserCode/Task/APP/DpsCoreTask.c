@@ -36,6 +36,7 @@
 
 #include "DpsGraph.h"
 #include "DpsSafety.h"
+#include "gui_anim.h"
 
 /* ========================== 宏定义 ========================== */
 /**
@@ -375,6 +376,52 @@ static const DigitEditContext_t graph_curr_ctx = {
     .spacing        = 1
 };
 
+/* 数位编辑光标：当前选中数位的下划线以 500ms 周期闪烁 */
+#define DPS_DIGIT_BLINK_MS 250U
+static const DigitEditContext_t *s_digit_blink_ctx = NULL;
+static uint8_t  s_digit_blink_digit = 0xFFU;
+static bool     s_digit_blink_visible = true;
+static uint32_t s_digit_blink_next = 0U;
+
+static const DigitEditContext_t *dps_digit_active_ctx(void) {
+    if (current_page == PAGE_VOLT_DIGIT) {
+        return (previous_page == PAGE_MAIN_GRAPH) ? &graph_volt_ctx : &volt_ctx;
+    }
+    if (current_page == PAGE_CURR_DIGIT) {
+        return (previous_page == PAGE_MAIN_GRAPH) ? &graph_curr_ctx : &curr_ctx;
+    }
+    return NULL;
+}
+
+/* 每轮主循环调用：不在数位编辑页时清状态；进入/切位后重新计时并保持点亮 */
+static void dps_digit_cursor_tick(uint32_t now_ms) {
+    const DigitEditContext_t *ctx = dps_digit_active_ctx();
+    uint8_t digit;
+
+    if (ctx == NULL) {
+        s_digit_blink_ctx = NULL;
+        s_digit_blink_digit = 0xFFU;
+        return;
+    }
+    digit = ctx->isVoltage ? (uint8_t) VoltagePosition_Current
+                           : (uint8_t) CurrentPosition_Current;
+    if ((ctx != s_digit_blink_ctx) || (digit != s_digit_blink_digit)) {
+        s_digit_blink_ctx = ctx;
+        s_digit_blink_digit = digit;
+        s_digit_blink_visible = true;
+        s_digit_blink_next = now_ms + DPS_DIGIT_BLINK_MS;
+        return;                         /* 按键处理已经画好了新的高亮，不重复刷 */
+    }
+    if ((int32_t) (now_ms - s_digit_blink_next) >= 0) {
+        s_digit_blink_visible = !s_digit_blink_visible;
+        s_digit_blink_next = now_ms + DPS_DIGIT_BLINK_MS;
+        lcd_draw_round_rect(ctx->xDigit[digit], ctx->yUnderlineBase,
+                            (uint16_t) (ctx->xDigit[digit] + 16U),
+                            (uint16_t) (ctx->yUnderlineBase + 3U), 2,
+                            s_digit_blink_visible ? ctx->color : 0x29a7, 1);
+    }
+}
+
 /* ========================== 函数声明 ========================== */
 // 绘制相关函数
 static void DrawDpsMainBasicElement(void); // 绘制界面基础元素
@@ -461,6 +508,149 @@ void formatFloatMessage(float voltage, float current, char *message) {
     p += fmt_fixed_digits(current, 3, p);
     *p++ = 'A';
     *p = '\0';
+}
+
+/* ========================== 界面动效 ========================== */
+/* 焦点框颜色过渡：旧框淡到页面底色 0x29a7，新框从底色淡入目标色 */
+#define DPS_FOCUS_BG             0x29a7U
+#define DPS_FOCUS_ANIM_MS        150U
+#define DPS_FOCUS_ANIM_STEP_MS   20U
+
+static GuiAnim_t s_dps_focus_anim;
+static bool s_dps_focus_anim_active = false;
+static const FocusRect_t *s_dps_focus_from = NULL;
+static const FocusRect_t *s_dps_focus_to = NULL;
+
+static void dps_focus_draw(const FocusRect_t *fr, uint16_t color) {
+    lcd_draw_round_rect(fr->x, fr->y, (uint16_t) (fr->x + fr->w),
+                        (uint16_t) (fr->y + fr->h), fr->radius, color, fr->filled);
+}
+
+static void dps_focus_anim_stop(void) {
+    s_dps_focus_anim_active = false;
+    Gui_Anim_Stop(&s_dps_focus_anim);
+}
+
+static void dps_focus_anim_finish(void) {
+    if (!s_dps_focus_anim_active) {
+        return;
+    }
+    dps_focus_draw(s_dps_focus_from, DPS_FOCUS_BG);
+    dps_focus_draw(s_dps_focus_to, s_dps_focus_to->color);
+    dps_focus_anim_stop();
+}
+
+static void dps_focus_anim_start(const FocusRect_t *from, const FocusRect_t *to) {
+    if (from == NULL || to == NULL || from == to) {
+        return;
+    }
+    if (s_dps_focus_anim_active) {
+        dps_focus_anim_finish();
+    }
+    s_dps_focus_from = from;
+    s_dps_focus_to = to;
+    Gui_Anim_Start(&s_dps_focus_anim, osKernelGetTickCount(),
+                   DPS_FOCUS_ANIM_MS, DPS_FOCUS_ANIM_STEP_MS);
+    s_dps_focus_anim_active = true;
+}
+
+static void dps_focus_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool finished = false;
+
+    if (!s_dps_focus_anim_active ||
+        !Gui_Anim_Poll(&s_dps_focus_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    dps_focus_draw(s_dps_focus_from,
+                   Gui_Anim_LerpColor565(s_dps_focus_from->color, DPS_FOCUS_BG, progress));
+    dps_focus_draw(s_dps_focus_to,
+                   Gui_Anim_LerpColor565(DPS_FOCUS_BG, s_dps_focus_to->color, progress));
+    if (finished) {
+        s_dps_focus_anim_active = false;
+    }
+}
+
+/* 快速设置项高亮：旧的选中项淡回未选中色，新选中项淡入高亮色 */
+#define DPS_QUICK_SEL_BG         0x75ffU
+#define DPS_QUICK_UNSEL_BG       0x632cU
+#define DPS_QUICK_ANIM_MS        120U
+#define DPS_QUICK_ANIM_STEP_MS   20U
+
+static GuiAnim_t s_quick_anim;
+static bool s_quick_anim_active = false;
+static uint8_t s_quick_anim_from = 0U;
+static uint8_t s_quick_anim_to = 0U;
+
+static void dps_quick_read(uint8_t index, float *v, float *c) {
+    switch (index) {
+        case 0: *v = UserParam.DPS_Fs_Voltage_1; *c = UserParam.DPS_Fs_Current_1; break;
+        case 1: *v = UserParam.DPS_Fs_Voltage_2; *c = UserParam.DPS_Fs_Current_2; break;
+        case 2: *v = UserParam.DPS_Fs_Voltage_3; *c = UserParam.DPS_Fs_Current_3; break;
+        case 3: *v = UserParam.DPS_Fs_Voltage_4; *c = UserParam.DPS_Fs_Current_4; break;
+        default: *v = UserParam.DPS_Fs_Voltage_5; *c = UserParam.DPS_Fs_Current_5; break;
+    }
+}
+
+static void dps_quick_draw_item(uint8_t index, uint16_t bg) {
+    float v;
+    float c;
+    char buf[20];
+    uint16_t y_top = (uint16_t) (38U + (uint16_t) index * 34U);
+
+    dps_quick_read(index, &v, &c);
+    formatFloatMessage(v, c, buf);
+    lcd_draw_round_rect(5, y_top, 144, (uint16_t) (y_top + 25U), 8, bg, 1);
+    lcd_draw_string(16, (uint16_t) (y_top + 3U), buf, &yahei16x20, 0xef7d, bg, -4);
+}
+
+static void dps_quick_anim_stop(void) {
+    s_quick_anim_active = false;
+    Gui_Anim_Stop(&s_quick_anim);
+}
+
+static void dps_quick_anim_finish(void) {
+    if (!s_quick_anim_active) {
+        return;
+    }
+    dps_quick_draw_item(s_quick_anim_from, DPS_QUICK_UNSEL_BG);
+    dps_quick_draw_item(s_quick_anim_to, DPS_QUICK_SEL_BG);
+    dps_quick_anim_stop();
+}
+
+static void dps_quick_anim_start(uint8_t from, uint8_t to) {
+    if (s_quick_anim_active) {
+        dps_quick_anim_finish();
+    }
+    s_quick_anim_from = from;
+    s_quick_anim_to = to;
+    Gui_Anim_Start(&s_quick_anim, osKernelGetTickCount(),
+                   DPS_QUICK_ANIM_MS, DPS_QUICK_ANIM_STEP_MS);
+    s_quick_anim_active = true;
+}
+
+static void dps_quick_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool finished = false;
+
+    if (!s_quick_anim_active) {
+        return;
+    }
+    if (current_page != PAGE_QUICK_MENU) {
+        dps_quick_anim_stop();
+        return;
+    }
+    if (!Gui_Anim_Poll(&s_quick_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    dps_quick_draw_item(s_quick_anim_from,
+                        Gui_Anim_LerpColor565(DPS_QUICK_SEL_BG, DPS_QUICK_UNSEL_BG, progress));
+    dps_quick_draw_item(s_quick_anim_to,
+                        Gui_Anim_LerpColor565(DPS_QUICK_UNSEL_BG, DPS_QUICK_SEL_BG, progress));
+    if (finished) {
+        s_quick_anim_active = false;
+        s_quick_anim_from = s_quick_anim_to;   /* 下次 finish 时停在当前项 */
+    }
 }
 
 /**
@@ -713,6 +903,46 @@ static void Dps_TurnOutputOff(void) {
     DpsGnd_OFF();
 }
 
+/* 保护提示框：文字与警示条首帧立即画完，只对上下 2px 红色边线做高亮淡出 */
+#define DPS_PROTECT_ANIM_MS        240U
+#define DPS_PROTECT_ANIM_STEP_MS   20U
+#define DPS_PROTECT_BORDER_HI      0xFFE0U
+#define DPS_PROTECT_BORDER_BASE    0xF800U
+static GuiAnim_t s_dps_protect_anim;
+static bool s_dps_protect_anim_active = false;
+
+static void dps_protect_draw_border(uint16_t color) {
+    lcd_draw_rect(0, 146, 319, 147, color, 1);
+    lcd_draw_rect(0, 205, 319, 206, color, 1);
+}
+
+static void dps_protect_anim_stop(void) {
+    s_dps_protect_anim_active = false;
+    Gui_Anim_Stop(&s_dps_protect_anim);
+}
+
+static void dps_protect_anim_start(void) {
+    s_dps_protect_anim_active = true;
+    Gui_Anim_Stop(&s_dps_protect_anim);
+    Gui_Anim_Start(&s_dps_protect_anim, osKernelGetTickCount(),
+                   DPS_PROTECT_ANIM_MS, DPS_PROTECT_ANIM_STEP_MS);
+    dps_protect_draw_border(DPS_PROTECT_BORDER_HI);
+}
+
+static void dps_protect_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0U;
+    bool finished = false;
+    if (!s_dps_protect_anim_active ||
+        !Gui_Anim_Poll(&s_dps_protect_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    dps_protect_draw_border(
+        Gui_Anim_LerpColor565(DPS_PROTECT_BORDER_HI, DPS_PROTECT_BORDER_BASE, progress));
+    if (finished) {
+        s_dps_protect_anim_active = false;
+    }
+}
+
 /**
  * @brief  绘制保护提示框
  * @param  code: 左侧固定位置显示的短码（OVP/OCP/SCP/DAC）
@@ -745,6 +975,9 @@ static void Dps_DrawProtectDialog(const char *code) {
     lcd_draw_string(x, 180, "SET", &JetBrainsMono14x18, 0xCE79, 0x4000, 0);
     lcd_draw_string((uint16_t) (x + 3U * 14U + 14U), 180, "CLEAR",
                     &JetBrainsMono14x18, 0xCE79, 0x4000, 0);
+
+    /* 文字和警示条已全部上屏，这里只启动边线高亮淡出 */
+    dps_protect_anim_start();
 }
 
 /**
@@ -943,6 +1176,7 @@ void Start_DpsCoreTask(void *argument) {
             DrawDpsMainBasicElement();
             Dps_DrawProtectDialog(DpsSafety_CodeText(dps_fault_shown));
             StartBeezer(800);
+            dps_protect_anim_tick(osKernelGetTickCount());
             osDelay(10);
             continue;
         }
@@ -958,6 +1192,7 @@ void Start_DpsCoreTask(void *argument) {
                     StartBeezer(0);
                 }
             }
+            dps_protect_anim_tick(osKernelGetTickCount());
             osDelay(10);
             continue;
         }
@@ -972,6 +1207,7 @@ void Start_DpsCoreTask(void *argument) {
                     StartBeezer(0);
                 }
             }
+            dps_protect_anim_tick(osKernelGetTickCount());
             osDelay(10);
             continue;
         }
@@ -991,6 +1227,14 @@ void Start_DpsCoreTask(void *argument) {
 
         // 界面刷新函数分发
         page_refreshers[current_page]();
+        {
+            uint32_t ui_now = osKernelGetTickCount();
+
+            dps_digit_cursor_tick(ui_now);
+            dps_focus_anim_tick(ui_now);
+            dps_quick_anim_tick(ui_now);
+            dps_protect_anim_tick(ui_now);
+        }
 
         // 任务延时（10ms）
         osDelay(10);
@@ -1031,6 +1275,8 @@ static void DrawBar(BarCtx_t *bar, float value) {
  * @note   初始化界面时调用，绘制静态框架和默认数值
  */
 static void DrawDpsMainBasicElement(void) {
+    dps_focus_anim_stop();
+    dps_protect_anim_stop();
     // 绘制顶部/中部/底部背景框
     lcd_draw_rect(0, 0, 319, 31, 0x2946, 1);
     lcd_draw_rect(0, 32, 319, 207, 0x29a7, 1);
@@ -1128,49 +1374,11 @@ static void DrawQuickSetPage(void) {
     // 绘制快速设置页面背景框
     lcd_draw_rect(0, 32, 149, 207, 0x29a7, 1);
     lcd_draw_round_rect(0, 32, 149, 207, 10, 0xFFFF, 0);
-
-    // 快速设置项表驱动
-    static const QuickSetItem_t items[5] = {
-        {0, 0, set1, 41},
-        {0, 0, set2, 75},
-        {0, 0, set3, 109},
-        {0, 0, set4, 143},
-        {0, 0, set5, 177}
-    };
-
-    // 绘制5个快速设置项
+    dps_quick_anim_stop();
     for (uint8_t i = 0; i < 5; i++) {
-        // 读取对应索引的预设电压/电流
-        float v = (i == 0)
-                      ? UserParam.DPS_Fs_Voltage_1
-                      : (i == 1)
-                            ? UserParam.DPS_Fs_Voltage_2
-                            : (i == 2)
-                                  ? UserParam.DPS_Fs_Voltage_3
-                                  : (i == 3)
-                                        ? UserParam.DPS_Fs_Voltage_4
-                                        : UserParam.DPS_Fs_Voltage_5;
-        float c = (i == 0)
-                      ? UserParam.DPS_Fs_Current_1
-                      : (i == 1)
-                            ? UserParam.DPS_Fs_Current_2
-                            : (i == 2)
-                                  ? UserParam.DPS_Fs_Current_3
-                                  : (i == 3)
-                                        ? UserParam.DPS_Fs_Current_4
-                                        : UserParam.DPS_Fs_Current_5;
+        uint16_t color = (i == (uint8_t) current_option) ? DPS_QUICK_SEL_BG : DPS_QUICK_UNSEL_BG;
 
-        // 计算项的Y坐标
-        uint16_t y_top = 38 + i * 34;
-        // 选中项高亮（第1项默认选中）
-        uint16_t color = (i == 0) ? 0x75ff : 0x632c;
-
-        // 格式化显示字符串
-        formatFloatMessage(v, c, items[i].buf);
-        // 绘制项背景框
-        lcd_draw_round_rect(5, y_top, 144, y_top + 25, 8, color, 1);
-        // 绘制项文字
-        lcd_draw_string(16, items[i].y, items[i].buf, &yahei16x20, 0xef7d, color, -4);
+        dps_quick_draw_item(i, color);
     }
 }
 
@@ -1332,16 +1540,9 @@ void dps_main_page_handler(KeyEventMsg_t msg) {
     // 按键有效时蜂鸣提示
     StartBeezer(0);
 
-    // 更新焦点框显示（表驱动方式）
-    const FocusRect_t *old_r = &main_focus_rects[main_page_cursor_past];
-    const FocusRect_t *new_r = &main_focus_rects[main_page_cursor_current];
-
-    // 清除上一个焦点框
-    lcd_draw_round_rect(old_r->x, old_r->y, old_r->x + old_r->w, old_r->y + old_r->h,
-                        old_r->radius, 0x29a7, old_r->filled);
-    // 绘制新焦点框
-    lcd_draw_round_rect(new_r->x, new_r->y, new_r->x + new_r->w, new_r->y + new_r->h,
-                        new_r->radius, new_r->color, new_r->filled);
+    // 焦点框旧位置淡出、新位置淡入（不重画其他界面元素）
+    dps_focus_anim_start(&main_focus_rects[main_page_cursor_past],
+                         &main_focus_rects[main_page_cursor_current]);
 }
 
 /**
@@ -1414,42 +1615,8 @@ void quick_menu_handler(KeyEventMsg_t msg) {
     // 按键有效时蜂鸣提示
     StartBeezer(0);
 
-    // 更新快速设置选项的选中状态显示
-    static const QuickSetItem_t items[5] = {
-        {0, 0, set1, 41}, {0, 0, set2, 75}, {0, 0, set3, 109}, {0, 0, set4, 143}, {0, 0, set5, 177}
-    };
-
-    // 刷新当前选中项和上一项的显示
-    for (uint8_t sel = 0; sel < 2; sel++) {
-        uint8_t i = (sel == 0) ? (uint8_t) current_option : (uint8_t) previous_option;
-        uint16_t color = (sel == 0) ? 0x75ff : 0x632c;
-        uint16_t y_top = 38 + i * 34;
-
-        // 读取对应索引的预设电压/电流
-        float v = (i == 0)
-                      ? UserParam.DPS_Fs_Voltage_1
-                      : (i == 1)
-                            ? UserParam.DPS_Fs_Voltage_2
-                            : (i == 2)
-                                  ? UserParam.DPS_Fs_Voltage_3
-                                  : (i == 3)
-                                        ? UserParam.DPS_Fs_Voltage_4
-                                        : UserParam.DPS_Fs_Voltage_5;
-        float c = (i == 0)
-                      ? UserParam.DPS_Fs_Current_1
-                      : (i == 1)
-                            ? UserParam.DPS_Fs_Current_2
-                            : (i == 2)
-                                  ? UserParam.DPS_Fs_Current_3
-                                  : (i == 3)
-                                        ? UserParam.DPS_Fs_Current_4
-                                        : UserParam.DPS_Fs_Current_5;
-
-        // 格式化显示字符串并更新UI
-        formatFloatMessage(v, c, items[i].buf);
-        lcd_draw_round_rect(5, y_top, 144, y_top + 25, 8, color, 1);
-        lcd_draw_string(16, items[i].y, items[i].buf, &yahei16x20, 0xef7d, color, -4);
-    }
+    // 选中项高亮过渡：旧项淡回未选中色，新项淡入高亮色
+    dps_quick_anim_start((uint8_t) previous_option, (uint8_t) current_option);
 }
 
 // ========================================
@@ -1799,6 +1966,7 @@ static void UpdateGraphOutputValues(void) {
  * @note   曲线本身由 dsp_graph_page_refresh_handler() 在下一拍重绘
  */
 static void DrawDpsGraphPage(void) {
+    dps_focus_anim_stop();
     // -------------------- 顶部状态栏（与主界面同一套几何） --------------------
     lcd_draw_rect(0, 0, 319, 31, 0x2946, 1);
     lcd_draw_round_rect(5, 3, 139, 26, 5, 0x31e8, 1);
@@ -1915,16 +2083,10 @@ void dps_graph_handler(KeyEventMsg_t msg) {
         return;
     }
 
-    // 光标移动有效：蜂鸣提示 + 重画焦点框（表驱动）
+    // 光标移动有效：蜂鸣提示 + 焦点框淡出/淡入
     StartBeezer(0);
-    if (graph_cursor_past != graph_cursor_current) {
-        const FocusRect_t *old_r = &graph_focus_rects[graph_cursor_past];
-        const FocusRect_t *new_r = &graph_focus_rects[graph_cursor_current];
-        lcd_draw_round_rect(old_r->x, old_r->y, (uint16_t) (old_r->x + old_r->w),
-                            (uint16_t) (old_r->y + old_r->h), old_r->radius, 0x29a7, old_r->filled);
-        lcd_draw_round_rect(new_r->x, new_r->y, (uint16_t) (new_r->x + new_r->w),
-                            (uint16_t) (new_r->y + new_r->h), new_r->radius, new_r->color, new_r->filled);
-    }
+    dps_focus_anim_start(&graph_focus_rects[graph_cursor_past],
+                         &graph_focus_rects[graph_cursor_current]);
 }
 
 void dps_main_page_refresh_handler(void) {
@@ -1987,14 +2149,6 @@ void dps_digit_page_refresh_handler(void) {
         dps_main_page_refresh_handler();
     }
 }
-
-
-
-
-
-
-
-
 
 
 

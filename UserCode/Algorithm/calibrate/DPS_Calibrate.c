@@ -14,6 +14,8 @@
 #include "DpsSafety.h"
 #include "os_handles.h"
 #include "UserTask.h"
+#include "ff.h"
+#include "fs_guard.h"
 
 // ============= 外部变量和函数声明 =============
 extern volatile uint16_t dps_adc_raw_buf[128];                          // ADC原始数据           DpsCoreTask.c
@@ -283,6 +285,18 @@ static void DpsCal_FormatFailMsg(uint8_t flags, float r2, char *buf, size_t size
 #define DPS_ZERO_CAL_CAPTURE_MS  300U
 #define DPS_ZERO_CAL_LOAD_LIMIT  0.20f
 
+/* 零点扫描失败标志：失败时把这些位拼成 "失败，L,P" 之类的提示 */
+#define DPS_ZERO_FAIL_LOAD       0x0001U
+#define DPS_ZERO_FAIL_CAPTURE    0x0002U
+#define DPS_ZERO_FAIL_POINTS     0x0004U
+#define DPS_ZERO_FAIL_SPAN       0x0008U
+#define DPS_ZERO_FAIL_K          0x0010U
+#define DPS_ZERO_FAIL_B          0x0020U
+#define DPS_ZERO_FAIL_R          0x0040U  // R²<0.90 且最大绝对残差>1 计数（全平也置位）
+#define DPS_ZERO_FAIL_SAVE       0x0080U
+#define DPS_ZERO_FAIL_ARG        0x0100U
+#define DPS_ZERO_FAIL_LOG        0x0200U
+
 static const float DpsCal_ZeroSweep_V[DPS_ZERO_CAL_POINTS] = {
     1.0f, 2.0f, 4.0f, 6.0f, 8.0f,
     10.0f, 12.0f, 15.0f, 18.0f, 21.0f,
@@ -291,6 +305,9 @@ static const float DpsCal_ZeroSweep_V[DPS_ZERO_CAL_POINTS] = {
 
 static float DpsCal_Zero_V[DPS_ZERO_CAL_POINTS];     // 每个点的实测电压
 static float DpsCal_Zero_I[DPS_ZERO_CAL_POINTS];     // 每个点的零点残差（计数）
+static float DpsCal_Zero_Cur[DPS_ZERO_CAL_POINTS];   // 每个点稳定后的显示电流（A）
+static uint32_t DpsCal_Zero_N[DPS_ZERO_CAL_POINTS];  // 每个点的采样样本数
+static uint8_t DpsCal_Zero_Status[DPS_ZERO_CAL_POINTS]; // 0=未执行 1=已采样 2=带载 break 3=采样失败
 
 // 画提示框（单行）
 static void DpsCal_ZeroHint(const char *text, uint16_t color) {
@@ -299,14 +316,17 @@ static void DpsCal_ZeroHint(const char *text, uint16_t color) {
     lcd_draw_string(25,165,text, &yahei16x16,color,0x29a7,1);
 }
 
-// 最小二乘拟合 y = K*x + B，并做可信性检查
-// 失败返回 false，调用处不写参数（宁可不补偿，也不能把 NaN 存进 uparam.bin）
-static bool DpsCal_FitZeroLine(const float *x, const float *y, uint8_t n,
-                               float *K, float *B, float *r2) {
+// 最小二乘拟合 y = K*x + B，并做可信性检查（低信号时 R² 低但最大残差≤1 计数仍接受）
+// 返回 0 表示成功；非 0 为 DPS_ZERO_FAIL_* 标志，调用处据此显示失败原因
+static uint16_t DpsCal_FitZeroLine(const float *x, const float *y, uint8_t n,
+                                   float *K, float *B, float *r2) {
     float sum_x = 0.0f, sum_y = 0.0f, sum_xy = 0.0f, sum_x2 = 0.0f;
     float denom, k, b;
+    uint16_t flags = 0U;
 
-    if (x == NULL || y == NULL || K == NULL || B == NULL || n < 5U) return false;
+    if (r2 != NULL) *r2 = 0.0f;
+    if (x == NULL || y == NULL || K == NULL || B == NULL) return DPS_ZERO_FAIL_ARG;
+    if (n < 5U) return DPS_ZERO_FAIL_POINTS;
 
     for (uint8_t i = 0; i < n; i++) {
         sum_x  += x[i];
@@ -315,30 +335,161 @@ static bool DpsCal_FitZeroLine(const float *x, const float *y, uint8_t n,
         sum_x2 += x[i] * x[i];
     }
     denom = (float) n * sum_x2 - sum_x * sum_x;
-    if (fabsf(denom) < 1.0e-3f) return false;                       // 电压跨度太小
+    if (fabsf(denom) < 1.0e-3f) return DPS_ZERO_FAIL_SPAN;          // 电压跨度太小
 
     k = ((float) n * sum_xy - sum_x * sum_y) / denom;
     b = (sum_y * sum_x2 - sum_x * sum_xy) / denom;
 
-    if (fabsf(k) > 5.0f) return false;                              // 斜率离谱（≈0.6 计数/V）
-    if (fabsf(b) > 100.0f) return false;                            // 截距离谱
+    if (fabsf(k) > 5.0f) flags |= DPS_ZERO_FAIL_K;                  // 斜率离谱（≈0.6 计数/V）
+    if (fabsf(b) > 100.0f) flags |= DPS_ZERO_FAIL_B;                // 截距离谱
 
     float mean_y = sum_y / (float) n;
-    float ss_tot = 0.0f, ss_res = 0.0f;
+    float ss_tot = 0.0f, ss_res = 0.0f, max_abs_err = 0.0f;
     for (uint8_t i = 0; i < n; i++) {
         float pred = k * x[i] + b;
         ss_tot += (y[i] - mean_y) * (y[i] - mean_y);
         ss_res += (y[i] - pred) * (y[i] - pred);
+        max_abs_err = fmaxf(max_abs_err, fabsf(y[i] - pred));
     }
-    if (ss_tot <= 0.0f) return false;
+    if (ss_tot <= 0.0f) {
+        flags |= DPS_ZERO_FAIL_R;                                   // 全平仍拒绝：无法区分零漂与电流通道卡死
+    } else {
+        float rs = 1.0f - ss_res / ss_tot;
+        if (r2 != NULL) *r2 = rs;
+        if (rs < 0.90f && max_abs_err > 1.0f) flags |= DPS_ZERO_FAIL_R; // 低信号时用绝对残差兜底
+    }
 
-    float rs = 1.0f - ss_res / ss_tot;
-    if (r2 != NULL) *r2 = rs;
-    if (rs < 0.90f) return false;                                   // 抖动过大
-
+    if (flags != 0U) return flags;
     *K = k;
     *B = b;
-    return true;
+    return 0U;
+}
+
+// 只拼失败标志字母（如 "L,P" / "K,B,R"），供 UI 与 CSV 共用
+static void DpsCal_FormatZeroFailCodes(uint16_t flags, char *buf, size_t size) {
+    static const struct { uint16_t bit; char letter; } items[] = {
+        {DPS_ZERO_FAIL_LOAD,    'L'},
+        {DPS_ZERO_FAIL_CAPTURE, 'C'},
+        {DPS_ZERO_FAIL_POINTS,  'P'},
+        {DPS_ZERO_FAIL_SPAN,    'D'},
+        {DPS_ZERO_FAIL_K,       'K'},
+        {DPS_ZERO_FAIL_B,       'B'},
+        {DPS_ZERO_FAIL_SAVE,    'S'},
+        {DPS_ZERO_FAIL_ARG,     'A'},
+        {DPS_ZERO_FAIL_LOG,     'W'},
+        {DPS_ZERO_FAIL_R,       'R'},
+    };
+
+    if (buf == NULL || size == 0U) return;
+    buf[0] = '\0';
+    int used = 0;
+    bool first = true;
+    for (size_t i = 0; i < sizeof items / sizeof items[0]; i++) {
+        if ((flags & items[i].bit) == 0U) continue;
+        int w = snprintf(buf + used, size - (size_t) used, "%s%c", first ? "" : ",", items[i].letter);
+        if (w < 0 || (size_t) (used + w) >= size) {
+            buf[used] = '\0';
+            return;
+        }
+        used += w;
+        first = false;
+    }
+    if (first) {
+        (void) snprintf(buf, size, "?");
+    }
+}
+
+// 把零点扫描失败标志拼成 "失败，L,P" 或 "失败，R:0.987"（字母含义见上方宏）
+static void DpsCal_FormatZeroFailMsg(uint16_t flags, float r2, char *buf, size_t size) {
+    char codes[32];
+    DpsCal_FormatZeroFailCodes(flags, codes, sizeof codes);
+    int used = snprintf(buf, size, "失败，%s", codes);
+    if (used < 0 || (size_t) used >= size) return;
+
+    if ((flags & DPS_ZERO_FAIL_R) != 0U) {
+        int32_t milli = (int32_t) (r2 * 1000.0f + 0.5f);
+        if (milli < 0) milli = 0;
+        if (milli > 9999) milli = 9999;
+        (void) snprintf(buf + used, size - (size_t) used, ":%d.%03d",
+                        (int) (milli / 1000), (int) (milli % 1000));
+    }
+}
+
+#define DPS_ZERO_CSV_PATH  "0:/dps_zero_fail.csv"
+
+// 失败时把失败标志与 15 个扫描点（目标/实测/残差/电流/样本数/状态）写到 Flash 根目录
+static bool DpsCal_WriteZeroFailCsv(uint16_t fail_flags, float r2) {
+    static const char header[] =
+        "point,target_V,measured_V,residual_count,current_A,n_samples,status,fail_flags,fail_reason,r2\r\n";
+    static char line[224];
+    char reason[32];
+    char flags_buf[12];
+    char r2_buf[12];
+    FIL fil;
+    UINT bw = 0U;
+    FRESULT fr = FR_OK;
+    bool ok = false;
+
+    DpsCal_FormatZeroFailCodes(fail_flags, reason, sizeof reason);
+    (void) snprintf(flags_buf, sizeof flags_buf, "0x%04X", (unsigned) fail_flags);
+    if ((fail_flags & DPS_ZERO_FAIL_R) != 0U) {
+        fmt_fixed(r2_buf, sizeof r2_buf, r2, 3U, 0U, 0U);
+    } else {
+        r2_buf[0] = '\0';
+    }
+
+    if (!FsGuard_Take()) {
+        return false;
+    }
+    fr = f_open(&fil, DPS_ZERO_CSV_PATH, FA_CREATE_ALWAYS | FA_WRITE);
+    if (fr == FR_OK) {
+        fr = f_write(&fil, header, (UINT) (sizeof header - 1U), &bw);
+        if (fr == FR_OK && bw == (UINT) (sizeof header - 1U)) {
+            ok = true;
+            for (uint8_t i = 0U; i < DPS_ZERO_CAL_POINTS; i++) {
+                char target[16], measured[16], residual[16], current[16], nbuf[12];
+                const char *status = "NOT_RUN";
+                measured[0] = '\0';
+                residual[0] = '\0';
+                current[0] = '\0';
+                nbuf[0] = '\0';
+                fmt_fixed(target, sizeof target, DpsCal_ZeroSweep_V[i], 3U, 0U, 0U);
+
+                if (DpsCal_Zero_Status[i] == 1U) {
+                    status = "OK";
+                    fmt_fixed(measured, sizeof measured, DpsCal_Zero_V[i], 3U, 0U, 0U);
+                    fmt_fixed(residual, sizeof residual, DpsCal_Zero_I[i], 3U, 0U, 0U);
+                    fmt_fixed(current, sizeof current, DpsCal_Zero_Cur[i], 4U, 0U, 0U);
+                    (void) snprintf(nbuf, sizeof nbuf, "%u", (unsigned) DpsCal_Zero_N[i]);
+                } else if (DpsCal_Zero_Status[i] == 2U || DpsCal_Zero_Status[i] == 3U) {
+                    status = (DpsCal_Zero_Status[i] == 2U) ? "LOAD" : "CAPTURE";
+                    fmt_fixed(measured, sizeof measured, DpsCal_Zero_V[i], 3U, 0U, 0U);
+                    fmt_fixed(current, sizeof current, DpsCal_Zero_Cur[i], 4U, 0U, 0U);
+                    (void) snprintf(nbuf, sizeof nbuf, "%u", (unsigned) DpsCal_Zero_N[i]);
+                }
+
+                int len = snprintf(line, sizeof line,
+                                   "%u,%s,%s,%s,%s,%s,%s,%s,%s,%s\r\n",
+                                   (unsigned) (i + 1U), target, measured, residual, current,
+                                   nbuf, status, flags_buf, reason, r2_buf);
+                if (len < 0 || (size_t) len >= sizeof line) {
+                    ok = false;
+                    break;
+                }
+                fr = f_write(&fil, line, (UINT) len, &bw);
+                if (fr != FR_OK || bw != (UINT) len) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        FRESULT fc = f_close(&fil);
+        if (fr != FR_OK || fc != FR_OK) {
+            ok = false;
+        }
+    }
+    FsGuard_Give();
+    return ok;
 }
 
 // 执行一次"电流零点 vs 输出电压"扫描并拟合，成功则写入两个参数
@@ -348,6 +499,17 @@ static bool DpsCal_RunZeroSweep(void) {
     bool     ok = false;
     float    k = 0.0f, b = 0.0f, r2 = 0.0f;
     char     msg[40];
+    uint16_t fail_flags = 0U;
+
+    for (uint8_t i = 0U; i < DPS_ZERO_CAL_POINTS; i++) {
+        DpsCal_Zero_V[i] = 0.0f;
+        DpsCal_Zero_I[i] = 0.0f;
+        DpsCal_Zero_Cur[i] = 0.0f;
+        DpsCal_Zero_N[i] = 0U;
+        DpsCal_Zero_Status[i] = 0U;
+    }
+
+    Cal_BusyStart(DPS_ZERO_CAL_POINTS);
 
     // 1) 先断电、用泄放电阻把输出电容放干净：只升不降的前提是起点接近 0V
     IsPowerOn = false;
@@ -355,7 +517,7 @@ static bool DpsCal_RunZeroSweep(void) {
     DpsRelease_ON();
     DpsDc_OFF();
     DpsGnd_OFF();
-    osDelay(600);
+    Cal_BusyDelay(600U);
 
     DpsSafety_SetScanMode(true);                    // 扫描期间三路保护让位
     SetTargetCurrent(MAX_OUTPUT_CURRENT);           // 放开限流，全程恒压
@@ -364,7 +526,7 @@ static bool DpsCal_RunZeroSweep(void) {
     PID_InvalidateDacCache();                       // 让 PID 按新目标重写 DAC
     IsPowerOn = true;
     DpsPower_ON();
-    osDelay(100);
+    Cal_BusyDelay(100U);
     DpsRelease_OFF();
     DpsGnd_ON();
     DpsDc_ON();
@@ -377,47 +539,81 @@ static bool DpsCal_RunZeroSweep(void) {
         SetTargetVoltage(DpsCal_ZeroSweep_V[i]);
         (void) snprintf(msg, sizeof(msg), "校准点%u，等待稳定中", (unsigned) (i + 1U));
         DpsCal_ZeroHint(msg, 0xdf3c);
-        osDelay(DPS_ZERO_CAL_SETTLE_MS);
+        Cal_BusyProgress(i, DPS_ZERO_CAL_POINTS);
+        Cal_BusyDelay(DPS_ZERO_CAL_SETTLE_MS);
+        DpsCal_Zero_Cur[i] = Current;
 
-        if (Current > DPS_ZERO_CAL_LOAD_LIMIT) break;   // 带载测出来的零点没有意义
+        if (Current > DPS_ZERO_CAL_LOAD_LIMIT) {        // 带载测出来的零点没有意义
+            fail_flags |= DPS_ZERO_FAIL_LOAD;
+            DpsCal_Zero_Status[i] = 2U;
+            DpsCal_Zero_V[i] = Voltage;
+            break;
+        }
 
         DPS_Cal_CaptureStart();
-        osDelay(DPS_ZERO_CAL_CAPTURE_MS);
+        Cal_BusyDelay(DPS_ZERO_CAL_CAPTURE_MS);
         DPS_Cal_CaptureStop(&raw_v, &raw_i, &n);
-        if (n == 0U) break;
+        DpsCal_Zero_N[i] = n;
+        if (n == 0U) {
+            fail_flags |= DPS_ZERO_FAIL_CAPTURE;
+            DpsCal_Zero_Status[i] = 3U;
+            DpsCal_Zero_V[i] = Voltage;
+            break;
+        }
 
         DpsCal_Zero_V[count] = Voltage;
         // 残差 = 原始计数 + 电流原点（与 ADC 回调里的零点定义保持一致）
         DpsCal_Zero_I[count] = (float) raw_i + (float) UserParam.DPS_Current_Original;
         count++;
+        DpsCal_Zero_Status[i] = 1U;
+        Cal_BusyProgress((uint16_t) (i + 1U), DPS_ZERO_CAL_POINTS);
     }
 
     // 3) 断电放电，把电压拉回 0V，后面的显示校准再从 0V 升上去
     IsPowerOn = false;
     DpsPower_OFF();
     DpsRelease_ON();
-    osDelay(80);
+    Cal_BusyDelay(80U);
     DpsDc_OFF();
     DpsGnd_OFF();
-    osDelay(500);
+    Cal_BusyDelay(500U);
     DpsSafety_SetScanMode(false);
     DpsSafety_Reset();
     SetTargetVoltage(5.0f);                         // 显示校准用 5V，安全且稳定
     SetTargetCurrent(2.0f);
 
-    if (count >= 5U && DpsCal_FitZeroLine(DpsCal_Zero_V, DpsCal_Zero_I, count, &k, &b, &r2)) {
-        UserParam.DPS_Current_Zero_K = k;
-        UserParam.DPS_Current_Zero_B = b;
-        ok = (UserParam_SaveAllValues() == HAL_OK);
+    if (count < 5U) {
+        fail_flags |= DPS_ZERO_FAIL_POINTS;
+    } else {
+        uint16_t fit_flags = DpsCal_FitZeroLine(DpsCal_Zero_V, DpsCal_Zero_I, count, &k, &b, &r2);
+        if (fit_flags != 0U) {
+            fail_flags |= fit_flags;
+        } else {
+            UserParam.DPS_Current_Zero_K = k;
+            UserParam.DPS_Current_Zero_B = b;
+            if (UserParam_SaveAllValues() == HAL_OK) {
+                ok = true;
+            } else {
+                fail_flags |= DPS_ZERO_FAIL_SAVE;
+            }
+        }
     }
 
     if (ok) {
         DpsCal_ZeroHint("校准成功，参数已保存！", 0xdf3c);
     } else {
-        DpsCal_ZeroHint("请移除负载，按下按钮后自动校准", 0xF800);
+        char fail_msg[40];
+        DpsCal_FormatZeroFailMsg(fail_flags, r2, fail_msg, sizeof fail_msg);
+        DpsCal_ZeroHint(fail_msg, 0xF800);
+        if (!DpsCal_WriteZeroFailCsv(fail_flags, r2)) {
+            fail_flags |= DPS_ZERO_FAIL_LOG;
+            DpsCal_FormatZeroFailMsg(fail_flags, r2, fail_msg, sizeof fail_msg);
+            DpsCal_ZeroHint(fail_msg, 0xF800);
+        }
     }
     StartBeezer(0);
-    osDelay(1200);
+    Cal_BusyDelay(1200U);
+    Cal_BusyStop();
 
     return ok;
 }
@@ -529,6 +725,7 @@ static void DpsCal_Origin_Current_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_string(28, 52, "原点校准", &yahei16x16, 0xFFFF, 0x632C, 2);
             lcd_draw_round_rect(115,47,205,73,8,0x048A,1);
             lcd_draw_string(125, 52, "显示校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+            Cal_ProgressPulse(1U);
             
             // 电源参数配置（PID 任务同时在跑，I2C3 总线必须加锁）
             if (osMutexAcquire(IIC3_MutexHandle, osWaitForever) == osOK) {
@@ -672,6 +869,7 @@ static void DpsCal_Display_Current_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_string(125, 52, "显示校准", &yahei16x16, 0xDEFB, 0x632C, 2);
             lcd_draw_round_rect(212,47,302,73,8,0x048A,1);
             lcd_draw_string(222, 52, "输出校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+            Cal_ProgressPulse(2U);
             
             IsPowerOn = false;              // 关闭 PID 
             DpsPower_OFF();                 // 关闭 DPS 电源
@@ -735,7 +933,8 @@ static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"开始自动校准，请耐心等待", &yahei16x16,0xdf3c,0x29a7,1);
-            osDelay(2000);
+            Cal_BusyStart(9U);
+            Cal_BusyDelay(2000U);
 
             // --- 校准循环开始 ---
             for (uint8_t cal_idx = 0; cal_idx < 9; cal_idx++) {
@@ -743,6 +942,7 @@ static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
                 lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
                 lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
                 lcd_draw_string(25, 165, DpsCal_Voltage_Param[cal_idx].message, &yahei16x16, 0xdf3c, 0x29a7, 1);
+                Cal_BusyProgress(cal_idx, 9U);
                 // 设置 DAC 输出值（PID 任务同时在跑，I2C3 总线必须加锁）
                 if (osMutexAcquire(IIC3_MutexHandle, osWaitForever) == osOK) {
                     MCP4725_WriteFast(&hmcp4725_DC, DpsCal_Voltage_Param[cal_idx].dac_value, MCP4725_MODE_NORMAL);
@@ -756,27 +956,29 @@ static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
                 // 等待读数稳定
                 for (uint8_t i = 0; i < 25; i++) {
                     Refresh_DpsCal_Origin_Voltage();
-                    osDelay(200);
+                    Cal_BusyDelay(200U);
                 }
                 // 保存校准数据 (DAC设定值 & 实际采样值)
                 DpsCal_OutputCal_Data[cal_idx * 2]     = (float)DpsCal_Voltage_Param[cal_idx].dac_value;
                 DpsCal_OutputCal_Data[cal_idx * 2 + 1] = Voltage;
+                Cal_BusyProgress((uint16_t) (cal_idx + 1U), 9U);
             }
             // --- 校准循环结束 ---
 
-            osDelay(1000);
+            Cal_BusyDelay(1000U);
             Suspend_DpsCoreTask();
             lcd_draw_string(58,90,"+0.000", &DIN_Medium32x48,0xeb0c,0x0000,2);
 
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
             lcd_draw_string(25,165,"拟合计算中，请等待", &yahei16x16,0xdf3c,0x29a7,1);
+            Cal_BusyProgress(9U, 9U);
 
             float DPS_Voltage_DAC_Coefficient = 0.0f, DPS_Voltage_DAC_Constant = 0.0f;
             float fit_r2 = 0.0f;
             uint8_t fit_flags = DpsCal_CheckLinearCoeff(DpsCal_OutputCal_Data, &DPS_Voltage_DAC_Coefficient,
                                                         &DPS_Voltage_DAC_Constant, &fit_r2);
-            osDelay(2000);
+            Cal_BusyDelay(2000U);
 
             if (fit_flags == 0U) {
                 lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
@@ -794,6 +996,7 @@ static void DpsCal_Output_Main_handler(KeyEventMsg_t msg) {
                 cal_state = CAL_STATE_FAIL;
             }
             mode = dps_cal_can_save() ? 1U : 0U;   /* 拟合失败就不进入保存态 */
+            Cal_BusyStop();
             Resume_IndevDetectTask();
         }
         else if (mode == 1) {

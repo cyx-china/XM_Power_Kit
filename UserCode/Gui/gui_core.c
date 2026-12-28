@@ -7,6 +7,7 @@
   */
 
 #include "gui.h"
+#include "gui_anim.h"
 
 /*=============================== 屏栈 ===============================*/
 #define GUI_STACK_DEPTH     4
@@ -170,19 +171,22 @@ void Gui_TextRight(uint16_t x_right, uint16_t y, const char *text, const FontInf
 }
 
 /* 进度条：轨道 + 填充 + 圆头。percent 0~100 */
-void Gui_Slider(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint8_t percent,
-                uint16_t track_color, uint16_t fill_color) {
+void Gui_SliderState(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint16_t state_permille,
+                     uint16_t track_color, uint16_t fill_color) {
     uint16_t x2 = (uint16_t) (x1 + w - 1U);
     uint16_t fill_w;
 
-    if (percent > 100U) {
-        percent = 100U;
+    if (state_permille > 1000U) {
+        state_permille = 1000U;
     }
     Gui_RoundFill(x1, y, x2, (uint16_t) (y + h - 1U), (uint16_t) (h / 2U), track_color);
 
-    fill_w = (uint16_t) ((uint32_t) w * percent / 100U);
+    fill_w = (uint16_t) ((uint32_t) w * state_permille / 1000U);
     if (fill_w < h) {
         fill_w = h;                                   // 太短时至少画出一个圆头
+    }
+    if (fill_w > w) {
+        fill_w = w;
     }
     if (fill_w > 0U) {
         Gui_RoundFill(x1, y, (uint16_t) (x1 + fill_w - 1U), (uint16_t) (y + h - 1U),
@@ -190,13 +194,33 @@ void Gui_Slider(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint8_t percent
     }
 }
 
+void Gui_Slider(uint16_t x1, uint16_t y, uint16_t w, uint16_t h, uint8_t percent,
+                uint16_t track_color, uint16_t fill_color) {
+    if (percent > 100U) {
+        percent = 100U;
+    }
+    Gui_SliderState(x1, y, w, h, (uint16_t) ((uint16_t) percent * 10U),
+                    track_color, fill_color);
+}
+
 /* 开关：胶囊底 + 圆形滑块 */
-void Gui_Switch(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool on) {
+void Gui_SwitchState(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t state_permille) {
     uint16_t knob_r = (uint16_t) (h / 2U - 2U);
     uint16_t knob_cx;
+    uint16_t capsule_color;
+    const uint16_t off_color = GUI_RGB( 42,  58,  94);
 
+    if (state_permille > 1000U) {
+        state_permille = 1000U;
+    }
+    capsule_color = Gui_Anim_LerpColor565(off_color, GUI_COL_ACCENT, state_permille);
     Gui_RoundFill(x, y, (uint16_t) (x + w - 1U), (uint16_t) (y + h - 1U),
-                  (uint16_t) (h / 2U), on ? GUI_COL_ACCENT : GUI_RGB( 42,  58,  94));
-    knob_cx = on ? (uint16_t) (x + w - h / 2U) : (uint16_t) (x + h / 2U);
+                  (uint16_t) (h / 2U), capsule_color);
+    knob_cx = Gui_Anim_LerpU16((uint16_t) (x + h / 2U),
+                               (uint16_t) (x + w - h / 2U), state_permille);
     (void) lcd_draw_circle(knob_cx, (uint16_t) (y + h / 2U), knob_r, GUI_RGB(255, 255, 255), 1);
+}
+
+void Gui_Switch(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool on) {
+    Gui_SwitchState(x, y, w, h, on ? 1000U : 0U);
 }

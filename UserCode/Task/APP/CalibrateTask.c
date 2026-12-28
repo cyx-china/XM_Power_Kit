@@ -25,6 +25,7 @@
 #include "os_handles.h"
 #include "PID.h"
 #include "SwitchManager.h"
+#include "gui_anim.h"
 
 #include "DPS_Calibrate.h"
 #include "DSO_Calibrate.h"
@@ -32,6 +33,7 @@
 #include "DMM_V_Calibrate.h"
 #include "DMM_A_Calibrate.h"
 #include "DMM_R_Calibrate.h"
+#include "CalCommon.h"
 
 // 外部函数声明
 void CB_DPS_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc);
@@ -105,7 +107,80 @@ static const CalItem_t CalItems[6] = {
 #define CardTextBgColor         0x1908
 #define CardTextIntervalSize    4
 
+#define CAL_SEL_ANIM_MS         150U
+#define CAL_SEL_ANIM_STEP_MS    20U
+static GuiAnim_t s_cal_sel_anim;
+static int s_cal_sel_from = -1;
+static int s_cal_sel_to = -1;
+
+static void cal_card_outline(int idx, uint16_t color) {
+    if (idx < 0 || idx >= 6) {
+        return;
+    }
+    lcd_draw_round_rect(CalItems[idx].x1, CalItems[idx].y1, CalItems[idx].x2, CalItems[idx].y2, 10, color, 0);
+}
+
+static void cal_sel_anim_stop(void) {
+    Gui_Anim_Stop(&s_cal_sel_anim);
+    s_cal_sel_from = -1;
+    s_cal_sel_to = -1;
+}
+
+static void cal_sel_anim_finish(void) {
+    if (!Gui_Anim_Active(&s_cal_sel_anim)) {
+        return;
+    }
+    Gui_Anim_Stop(&s_cal_sel_anim);
+    if (s_cal_sel_from >= 0 && s_cal_sel_from != s_cal_sel_to) {
+        cal_card_outline(s_cal_sel_from, CardOutlineColor);
+    }
+    if (s_cal_sel_to >= 0) {
+        cal_card_outline(s_cal_sel_to, CardOutlineSelectColor);
+    }
+    s_cal_sel_from = -1;
+    s_cal_sel_to = -1;
+}
+
+static void cal_sel_anim_start(int from, int to, uint32_t now_ms) {
+    cal_sel_anim_finish();
+    s_cal_sel_from = from;
+    s_cal_sel_to = to;
+    if (to < 0) {
+        return;
+    }
+    if (from < 0 || from == to) {
+        cal_card_outline(to, CardOutlineSelectColor);
+        s_cal_sel_from = -1;
+        s_cal_sel_to = -1;
+        return;
+    }
+    Gui_Anim_Start(&s_cal_sel_anim, now_ms, CAL_SEL_ANIM_MS, CAL_SEL_ANIM_STEP_MS);
+}
+
+static void cal_sel_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    bool finished = false;
+    if (!Gui_Anim_Poll(&s_cal_sel_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    if (s_cal_sel_from >= 0) {
+        cal_card_outline(s_cal_sel_from,
+                         Gui_Anim_LerpColor565(CardOutlineSelectColor, CardOutlineColor, progress));
+    }
+    if (s_cal_sel_to >= 0) {
+        cal_card_outline(s_cal_sel_to,
+                         Gui_Anim_LerpColor565(CardOutlineColor, CardOutlineSelectColor, progress));
+    }
+    if (finished) {
+        s_cal_sel_from = -1;
+        s_cal_sel_to = -1;
+    }
+}
+
 static void DrawCalMainBasicElement(void) {
+    Cal_BusyStop();
+    Cal_ProgressStop();
+    cal_sel_anim_stop();
     lcd_draw_rect(0, 0, 319, 31, 0x1908, 1);
     lcd_draw_line(0, 31, 319, 31, 0x11ac);
     lcd_draw_string(120,7,"设备校准",&yahei18x18,0x24be,0x1908,2);
@@ -120,19 +195,24 @@ static void DrawCalMainBasicElement(void) {
 }
 
 void cal_main_page_handler(KeyEventMsg_t msg) {
+    bool sel_changed = false;
+
     if (msg.key == KEY_UP || msg.event == ENCODER_EVENT_LEFT || msg.event == ENCODER_EVENT_PRESS_LEFT) {
         CAL_main_page_cursor_past = CAL_main_page_cursor_current;
         CAL_main_page_cursor_current = (CAL_main_page_cursor_current > Main_DPS)
                                        ? (CAL_main_page_cursor_current - 1)
                                        : Main_Resistance;
+        sel_changed = true;
     }
     else if (msg.key == KEY_DOWN || msg.event == ENCODER_EVENT_RIGHT || msg.event == ENCODER_EVENT_PRESS_RIGHT) {
         CAL_main_page_cursor_past = CAL_main_page_cursor_current;
         CAL_main_page_cursor_current = (CAL_main_page_cursor_current < Main_Resistance)
                                        ? (CAL_main_page_cursor_current + 1)
                                        : Main_DPS;
+        sel_changed = true;
     }
     else if ((msg.key == KEY_SET || msg.key == KEY_ENCODER) && msg.event == KEY_EVENT_CLICK) {
+        cal_sel_anim_finish();
         CAL_previous_page = CAL_current_page;
         CAL_current_page = (CAL_AppPage_t)(CAL_main_page_cursor_current) + 1;
         switch (CAL_main_page_cursor_current) {
@@ -147,6 +227,7 @@ void cal_main_page_handler(KeyEventMsg_t msg) {
         return;
     }
     else if (msg.key == KEY_ENCODER && msg.event == KEY_EVENT_LONG_PRESS) {
+        cal_sel_anim_finish();
         AppListType APP = APP_HOME;
         StartBeezer(0);
         osMessageQueuePut(AppSwitchQueueHandle, &APP, 0, 10);
@@ -155,12 +236,10 @@ void cal_main_page_handler(KeyEventMsg_t msg) {
     else return;
 
     StartBeezer(0);
-    lcd_draw_round_rect(CalItems[CAL_main_page_cursor_past].x1, CalItems[CAL_main_page_cursor_past].y1,
-                        CalItems[CAL_main_page_cursor_past].x2, CalItems[CAL_main_page_cursor_past].y2, 10,
-                        CardOutlineColor, 0);
-    lcd_draw_round_rect(CalItems[CAL_main_page_cursor_current].x1, CalItems[CAL_main_page_cursor_current].y1,
-                        CalItems[CAL_main_page_cursor_current].x2, CalItems[CAL_main_page_cursor_current].y2, 10,
-                        CardOutlineSelectColor, 0);
+    if (sel_changed) {
+        cal_sel_anim_start((int) CAL_main_page_cursor_past, (int) CAL_main_page_cursor_current,
+                           osKernelGetTickCount());
+    }
 }
 
 /* ========================== 任务函数 ========================== */
@@ -174,6 +253,11 @@ void Start_CalibrateTask(void *argument) {
         cal_time_count++;
         if (osMessageQueueGet(KeyEventQueueHandle, &CAL_Keymsg, NULL, 0) == osOK) {
             page_handlers[CAL_current_page](CAL_Keymsg);
+        }
+        Cal_BusyTick(osKernelGetTickCount());
+        Cal_ProgressTick(osKernelGetTickCount());
+        if (CAL_current_page == PAGE_MAIN) {
+            cal_sel_anim_tick(osKernelGetTickCount());
         }
         if (cal_time_count > 10) {
             cal_time_count = 0;
@@ -212,4 +296,3 @@ void Resume_CalibrateTask(void) {
     osThreadResume(CalibrateTaskHandle);        // 恢复本任务线程
     Resume_IndevDetectTask();                   // 恢复输入检查任务
 }
-

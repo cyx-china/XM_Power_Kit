@@ -50,6 +50,11 @@ DmmRCal_R200_Origin_Main ─> _Edit       （±1 改 DMM_Res_R200_Original）
 | `static float DMM_Calc_R0_SinglePoint(float Vref, float Rx_std, float Vc_std)` | `DMM_R_Calibrate.c:372` | `R0 = Rx_std × (Vref − Vc_std) / Vc_std` |
 | `DMM_R_Calibrate_Enter(void)` | `DMM_R_Calibrate.c:383` | 见对外接口（TIM8 PSC=0 / ARR=7199） |
 
+### 动效挂接（Phase 4 第四批）
+
+- 原点→电压（200Ω/2KΩ 均适用）、电压→测量阶段切换后调用 `Cal_ProgressPulse(1/2)`。
+- 最终保存经 `Cal_SaveParamsChecked` 显示/停止忙碌 spinner；自动量程/档位切换时序未改。
+
 ## 四、依赖关系
 
 - 外部声明（`DMM_R_Calibrate.c:12-15`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`DMM_ADC_DeInit`、`CB_DMM_ADC_ConvCpltCallback`（只注册、不自实现）、`FormatFloatWithTenThousandth`

@@ -16,17 +16,17 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `Start_DsoCoreTask` | 函数 | `DsoCoreTask.c:336` | FreeRTOS 任务体（`freertos.c:373` 创建，栈 512×4 字、`osPriorityNormal`），首句挂起自身等 `Resume` |
+| `Start_DsoCoreTask` | 函数 | `DsoCoreTask.c:352` | FreeRTOS 任务体（`freertos.c:373` 创建，栈 512×4 字、`osPriorityNormal`），首句挂起自身等 `Resume` |
 | `Resume_DsoCoreTask` | 函数 | `DsoCoreTask.c:1317` | 进入示波器：全量复位参数/清缓冲 → 算缩放因子 → 画界面 → 配 ADC/DMA → 注册回调 → 启动 TIM8/TIM11/TIM3 |
 | `Suspend_DsoCoreTask` | 函数 | `DsoCoreTask.c:1300` | 退出示波器：停 TIM8/TIM11/TIM3 与 DMA → `DSO_ADC_DeInit` → AC 耦合、最大化前级 → 挂起自身 |
-| `DSO_ADC_SetMulti` | 函数 | `DsoCoreTask.c:1156` | 只置 `s_adc_multi` 标志（true=三重交替，false=只用 ADC1），真正生效在下一次 `DSO_ADC_Init`。调用方：`Resume_DsoCoreTask`（true）、`DSO_Calibrate.c:91`（false） |
-| `DSO_ADC_Init` | 函数 | `DsoCoreTask.c:1211` | 配 ADC1/2/3 + 多模式 + PA3 模拟输入 + DMA2_Stream4，并 `__HAL_LINKDMA` |
-| `DSO_ADC_DeInit` | 函数 | `DsoCoreTask.c:1274` | 停 ADC/DMA，清 `ADC_CCR` 的 MULTI/DMA/DDS，关 ADC1/2/3 时钟，释放 PA3/PB0/PB1 |
-| `Div_Set` | 函数 | `DsoCoreTask.c:777` | 按档位表调硬件衰减（PC1）与程控放大（PC13/14/15） |
-| `TimeBase_Set` | 函数 | `DsoCoreTask.c:782` | 切时基：停采集 → 改 TIM8/TIM11 的 PSC/ARR → 重启 DMA 采集与触发 |
+| `DSO_ADC_SetMulti` | 函数 | `DsoCoreTask.c:1278` | 只置 `s_adc_multi` 标志（true=三重交替，false=只用 ADC1），真正生效在下一次 `DSO_ADC_Init`。调用方：`Resume_DsoCoreTask`（true）、`DSO_Calibrate.c:91`（false） |
+| `DSO_ADC_Init` | 函数 | `DsoCoreTask.c:1364` | 配 ADC1/2/3 + 多模式 + PA3 模拟输入 + DMA2_Stream4，并 `__HAL_LINKDMA` |
+| `DSO_ADC_DeInit` | 函数 | `DsoCoreTask.c:1437` | 停 ADC/DMA，清 `ADC_CCR` 的 MULTI/DMA/DDS，关 ADC1/2/3 时钟，释放 PA3/PB0/PB1 |
+| `Div_Set` | 函数 | `DsoCoreTask.c:899` | 按档位表调硬件衰减（PC1）与程控放大（PC13/14/15） |
+| `TimeBase_Set` | 函数 | `DsoCoreTask.c:904` | 切时基：停采集 → 改 TIM8/TIM11 的 PSC/ARR → 重启 DMA 采集与触发 |
 | `TriggerVoltage_Set` | 函数 | `DsoCoreTask.c:668` | 触发电压 −100~100 → MCP4725 码值（带 IIC1 锁），并更新右侧三角标识与 `trigger_offset` |
 | `DSO_BuildShowBuffer` | 函数 | `DsoCoreTask.c:960` | 2881 点 → 601 点峰值抽取（前 300 段 / 触发点 / 后 300 段） |
-| `Refresh_WaveInfo` | 函数 | `DsoCoreTask.c:621` | 格式化频率/占空比/峰峰值，仅字符串变化时才重画底栏 |
+| `Refresh_WaveInfo` | 函数 | `DsoCoreTask.c:730` | 格式化频率/占空比/峰峰值，仅字符串变化时才重画底栏 |
 | `Draw_TrigEdge` | 函数 | `DsoCoreTask.c:431` | 在指定坐标画上升沿/下降沿符号（顶栏与设置页共用） |
 
 ### 全局变量（AI 改参数时最容易踩到）
@@ -75,7 +75,7 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `void Start_DsoCoreTask(void *argument)` | `DsoCoreTask.c:336` | 主循环（`osDelay(10)`）：①从 `KeyEventQueueHandle` 取按键交给 `page_handlers[dso_current_page]`；②`Is_conv_finish && !Is_Pause` 时处理一帧并重启采集；③NDTR 静默看门狗；④每次都清 `ADC_FLAG_OVR`；⑤`capture_fault` 时每 200ms 重新武装 |
+| `void Start_DsoCoreTask(void *argument)` | `DsoCoreTask.c:352` | 主循环（`osDelay(10)`）：①从 `KeyEventQueueHandle` 取按键交给 `page_handlers[dso_current_page]`；②`Is_conv_finish && !Is_Pause` 时处理一帧并重启采集；③NDTR 静默看门狗；④每次都清 `ADC_FLAG_OVR`；⑤`capture_fault` 时每 200ms 重新武装；⑥设置页时按同一轮时间戳 tick 选中高亮动画 |
 | `static bool Dso_StartCapture(void)` | `DsoCoreTask.c:261` | 先 `MultiModeStop_DMA` + 清 EOC/OVR，再 `HAL_ADCEx_MultiModeStart_DMA(&hadc1, DSO_ADC_BUFFER, 5632)`；失败最多重试 2 次，仍失败则 `DSO_ADC_DeInit`+`DSO_ADC_Init` 完整重配后再试。成功后**必须**调 `dso_dma_bind_callbacks()` |
 | `static bool Dso_RestartAcquisition(bool wait_half_period)` | `DsoCoreTask.c:295` | `Dso_StartCapture` → 清 `Is_Trig` → `AdcTim_ON()`（= `HAL_TIM_Base_Start(&htim8)`）→ 可选 `osDelay(refresh_time/2)` 让缓冲先填半圈 → 非单次模式启 TIM11 → `__HAL_TIM_ENABLE_IT(&htim3, TIM_IT_CC3)` → 清 `post_trigger_counting` |
 | `static void Dso_ResumeRunning(void)` | `DsoCoreTask.c:319` | 从暂停恢复：丢残留帧 → 重新武装（不等半周期）→ 单次模式补一次 TIM11 触发（等于"按一次恢复键采一帧"） |
@@ -118,36 +118,50 @@
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static void DrawDsoMainBasicElement(void)` | `DsoCoreTask.c:449` | 画三段背景条、顶栏（时基/档位/边沿/触发模式/耦合）、底栏文字、右侧三角，最后 `TriggerVoltage_Set(0)` |
-| `static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset)` | `DsoCoreTask.c:488` | 37 列 × 8 像素 + 末尾 5 像素：每列先把 `grid_data[row][col]` 按位解包成 201 个 `uint16_t` 背景色，再叠波形竖线（相邻点间填满）与触发三角，最后 `lcd_draw_data(...)` 整块上屏（防屏闪）。**会覆写 `grid_buffer`（与 `raw_sorted_buf` 同址）** |
-| `void Refresh_WaveInfo(void)` | `DsoCoreTask.c:621` | 调三个 `format_*` 后与 `*_buf_last` 比较，变化才清栏并重画 |
-| `static void format_frequency(float freq_khz, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1041` | <10KHz 3 位小数；10~100 两位 + 整数补到 2 位；≥100 一位 + 补到 3 位；一律走 `fmt_fixed_unit` |
-| `static void format_percentage(float value, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1070` | <10% 两位小数；≥10% 一位；≥ 100−1e-6 直接输出 "100%" |
-| `static void format_voltage(float voltage_v, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1097` | <1V 转 mV 并分 3 档小数位，≥1V 用 V；单位自动 |
+| `static void DrawDsoMainBasicElement(void)` | `DsoCoreTask.c:556` | 画三段背景条、顶栏（时基/档位/边沿/触发模式/耦合）、底栏文字、右侧三角，最后 `TriggerVoltage_Set(0)` |
+| `static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset)` | `DsoCoreTask.c:597` | 37 列 × 8 像素 + 末尾 5 像素：每列先把 `grid_data[row][col]` 按位解包成 201 个 `uint16_t` 背景色，再叠波形竖线（相邻点间填满）与触发三角，最后 `lcd_draw_data(...)` 整块上屏（防屏闪）。**会覆写 `grid_buffer`（与 `raw_sorted_buf` 同址）** |
+| `void Refresh_WaveInfo(void)` | `DsoCoreTask.c:730` | 调三个 `format_*` 后与 `*_buf_last` 比较，变化才清栏并重画 |
+| `static void format_frequency(float freq_khz, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1163` | <10KHz 3 位小数；10~100 两位 + 整数补到 2 位；≥100 一位 + 补到 3 位；一律走 `fmt_fixed_unit` |
+| `static void format_percentage(float value, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1192` | <10% 两位小数；≥10% 一位；≥ 100−1e-6 直接输出 "100%" |
+| `static void format_voltage(float voltage_v, char *buffer, size_t buffer_size)` | `DsoCoreTask.c:1219` | <1V 转 mV 并分 3 档小数位，≥1V 用 V；单位自动 |
+
+### 3.5.1 设置项选中动效（Phase 4 第二批）
+
+| 函数 | 位置 | 作用 |
+|---|---|---|
+| `static void dso_sel_draw_setting(int idx, uint16_t color)` | `DsoCoreTask.c:470` | 按颜色重画顶部栏某一项（时基/档位/边沿/触发模式/耦合），只清该项自身的小矩形 |
+| `static void dso_sel_anim_stop(void)` | `DsoCoreTask.c:495` | 停止动画并清状态（整页重绘/值更新前使用） |
+| `static void dso_sel_anim_finish(void)` | `DsoCoreTask.c:501` | 立刻把旧项画普通色、新项画选中色，再清状态 |
+| `static void dso_sel_anim_start(int from, int to, uint32_t now_ms)` | `DsoCoreTask.c:516` | 启动旧项→普通色、新项→选中色的 120ms 过渡；`from<0` 或相同则直接画终态 |
+| `static void dso_sel_anim_tick(uint32_t now_ms)` | `DsoCoreTask.c:532` | 主循环每轮 Poll；选中色 `0xf3c0`、普通色 `0xffff`、背景 `0x1082` |
+
+- 选中/未选中颜色做 120ms ease-out、20ms/步；值变化时先 `stop` 再静态重画，不把编辑中的新值画成半透明色。
+- 进入设置页直接画默认 `Setting_TimeBase` 选中色；MODE 长按退出时先 `finish` 再把当前选中项恢复普通色（避免橙色残留）；整页 `DrawDsoMainBasicElement` 开头 `stop`。
+- tick 仅在 `dso_current_page == DSO_PAGE_SETTING` 时调用；每帧只重画两项，不重画顶部整条。
 
 ### 3.6 硬件配置
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static void Calculat_ZoomFactors(void)` | `DsoCoreTask.c:752` | 对 8 个档位写 `div_base[i].zoom_factor = target_gain / (gain * atten)`；`atten` 取 `UserParam.OSC_Factor`（5 倍衰减档），`gain` 取 `UserParam.OSC_AMP_X*` |
-| `void Div_Set(Vdiv_e div_mode)` | `DsoCoreTask.c:777` | `OSC_Attenuation_Ctrl`（PC1）+ `OSC_Magnify_Ctrl`（PC13/14/15）。**不动 `zoom_factor`** |
-| `void TimeBase_Set(TimeBase_e base)` | `DsoCoreTask.c:782` | 停 TIM8/TIM11/TIM3 与 DMA → 写 TIM8、TIM11 的 PSC/ARR → `Dso_StartCapture` → `AdcTim_ON` → 条件启动 TIM11 → 启动 TIM3 捕获 |
-| `void DSO_ADC_SetMulti(bool on)` | `DsoCoreTask.c:1156` | 只改 `s_adc_multi` |
-| `static void dso_adc_config(ADC_HandleTypeDef *h, ADC_TypeDef *inst, bool is_master)` | `DsoCoreTask.c:1166` | 8 位分辨率、单通道 ADC123_IN3、3 周期采样、`ContinuousConvMode=DISABLE`；主机用 `T8_TRGO` 上升沿 + `DMAContinuousRequests=ENABLE`，从机触发 `NONE`、DMA 请求关；从机配置完手动 `SET_BIT(inst->CR2, ADC_CR2_ADON)` |
-| `void DSO_ADC_Init(void)` | `DsoCoreTask.c:1211` | 三 ADC 配置 → `HAL_ADCEx_MultiModeConfigChannel(ADC_TRIPLEMODE_INTERL, ADC_DMAACCESSMODE_1, ADC_TWOSAMPLINGDELAY_5CYCLES)`；非多模式时清 `ADC_CCR` 的 MULTI/DMA/DDS；PA3 模拟输入；DMA2_Stream4/CH0/字节宽/环形/高优先级 |
-| `void DSO_ADC_DeInit(void)` | `DsoCoreTask.c:1274` | 见第二节；**退出多模式是给 DPS/DMM 复用 ADC1 让路** |
+| `static void Calculat_ZoomFactors(void)` | `DsoCoreTask.c:874` | 对 8 个档位写 `div_base[i].zoom_factor = target_gain / (gain * atten)`；`atten` 取 `UserParam.OSC_Factor`（5 倍衰减档），`gain` 取 `UserParam.OSC_AMP_X*` |
+| `void Div_Set(Vdiv_e div_mode)` | `DsoCoreTask.c:899` | `OSC_Attenuation_Ctrl`（PC1）+ `OSC_Magnify_Ctrl`（PC13/14/15）。**不动 `zoom_factor`** |
+| `void TimeBase_Set(TimeBase_e base)` | `DsoCoreTask.c:904` | 停 TIM8/TIM11/TIM3 与 DMA → 写 TIM8、TIM11 的 PSC/ARR → `Dso_StartCapture` → `AdcTim_ON` → 条件启动 TIM11 → 启动 TIM3 捕获 |
+| `void DSO_ADC_SetMulti(bool on)` | `DsoCoreTask.c:1278` | 只改 `s_adc_multi` |
+| `static void dso_adc_config(ADC_HandleTypeDef *h, ADC_TypeDef *inst, bool is_master)` | `DsoCoreTask.c:1288` | 8 位分辨率、单通道 ADC123_IN3、3 周期采样、`ContinuousConvMode=DISABLE`；主机用 `T8_TRGO` 上升沿 + `DMAContinuousRequests=ENABLE`，从机触发 `NONE`、DMA 请求关；从机配置完手动 `SET_BIT(inst->CR2, ADC_CR2_ADON)` |
+| `void DSO_ADC_Init(void)` | `DsoCoreTask.c:1364` | 三 ADC 配置 → `HAL_ADCEx_MultiModeConfigChannel(ADC_TRIPLEMODE_INTERL, ADC_DMAACCESSMODE_1, ADC_TWOSAMPLINGDELAY_5CYCLES)`；非多模式时清 `ADC_CCR` 的 MULTI/DMA/DDS；PA3 模拟输入；DMA2_Stream4/CH0/字节宽/环形/高优先级 |
+| `void DSO_ADC_DeInit(void)` | `DsoCoreTask.c:1437` | 见第二节；**退出多模式是给 DPS/DMM 复用 ADC1 让路** |
 
 ### 3.7 按键与页面
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `static void (*page_handlers[DSO_PAGE_NUM])(KeyEventMsg_t)` | `DsoCoreTask.c:1413` | 指定初始化器数组：`[DSO_PAGE_MAIN]`、`[DSO_PAGE_SETTING]`；`DsoCoreTask.c:159` 只是前置声明 |
-| `static void dso_main_page_handler(KeyEventMsg_t msg)` | `DsoCoreTask.c:1419` | SET 单击 → 暂停/继续（恢复走 `Dso_ResumeRunning`）；MODE 单击 → `Bias_triangle` 0/1/2 轮转；ENCODER 单击 → 三个偏移归零 + `TriggerVoltage_Set(0)` + 暂停时立刻重画；编码器左右/上下键 → ±2 并 `CLAMP`；MODE 长按 → 进设置页；ENCODER 长按 → 向 `AppSwitchQueueHandle` 发 `APP_HOME` 回 LVGL |
-| `static void dso_setting_page_handler(KeyEventMsg_t msg)` | `DsoCoreTask.c:1518` | 编码器左右在 5 项间轮转；上下键改值（时基 `TimeBase_Set`、档位 `Div_Set`、边沿、触发模式含 TIM11 启停、耦合）；SET 暂停/继续；最后按 `dso_current_setting`/`dso_past_setting` 重画选中态 |
+| `static void (*page_handlers[DSO_PAGE_NUM])(KeyEventMsg_t)` | `DsoCoreTask.c:1575` | 指定初始化器数组：`[DSO_PAGE_MAIN]`、`[DSO_PAGE_SETTING]`；`DsoCoreTask.c:175` 只是前置声明 |
+| `static void dso_main_page_handler(KeyEventMsg_t msg)` | `DsoCoreTask.c:1581` | SET 单击 → 暂停/继续（恢复走 `Dso_ResumeRunning`）；MODE 单击 → `Bias_triangle` 0/1/2 轮转；ENCODER 单击 → 三个偏移归零 + `TriggerVoltage_Set(0)` + 暂停时立刻重画；编码器左右/上下键 → ±2 并 `CLAMP`；MODE 长按 → 进设置页（默认时基，直接选中）；ENCODER 长按 → 向 `AppSwitchQueueHandle` 发 `APP_HOME` 回 LVGL |
+| `static void dso_setting_page_handler(KeyEventMsg_t msg)` | `DsoCoreTask.c:1679` | 编码器左右在 5 项间轮转；上下键改值（时基 `TimeBase_Set`、档位 `Div_Set`、边沿、触发模式含 TIM11 启停、耦合）；SET 暂停/继续；选择项移动用 120ms 高亮过渡；值变化时先停止动画再静态重画；MODE 长按退出前把当前项恢复普通色 |
 
 ## 四、依赖关系
 
-- 依赖：[DsoSources](DsoSources.md)（`time_base[]`/`div_base[]`/字符表/`grid_data`/`y_lookup`）、[fft](../Algorithm/fft.md)（`Get_Main_AC_Freq`）、[SwitchManager](../Manager/SwitchManager.md)（`OSC_Attenuation_Ctrl`/`OSC_Magnify_Ctrl`/`OSC_Couple_Ctrl`、`AdcTim_ON/OFF` 宏）、`lcd_draw_api`、`format`、`mcp4725`（I2C1 + `IIC1_MutexHandle`）、`UserDefineManage`（`UserParam.OSC_*`）、HAL 句柄 `htim3`/`htim8`/`htim11`/`hadc1`/`hdma_adc1`
+- 依赖：[DsoSources](DsoSources.md)（`time_base[]`/`div_base[]`/字符表/`grid_data`/`y_lookup`）、[fft](../Algorithm/fft.md)（`Get_Main_AC_Freq`）、[SwitchManager](../Manager/SwitchManager.md)（`OSC_Attenuation_Ctrl`/`OSC_Magnify_Ctrl`/`OSC_Couple_Ctrl`、`AdcTim_ON/OFF` 宏）、`lcd_draw_api`、`format`、`mcp4725`（I2C1 + `IIC1_MutexHandle`）、`UserDefineManage`（`UserParam.OSC_*`）、[gui_anim](../Gui/gui_anim.md)（设置项选中高亮插值）、HAL 句柄 `htim3`/`htim8`/`htim11`/`hadc1`/`hdma_adc1`
 - 被依赖：[PageSelectTask](PageSelectTask.md)（`Resume_DsoCoreTask`/`Suspend_DsoCoreTask`）、`DSO_Calibrate.c`（先 `DSO_ADC_SetMulti(false)`，再自己重配 ADC1）
 - 外部还会改这里的量：`stm32f4xx_it.c:192`（TIM3 ISR 写 `trigger_ndtr_at_capture`）、`stm32f4xx_it.c:248`（`DMA2_Stream4_IRQHandler` → `HAL_DMA_IRQHandler(&hdma_adc1)`）
 - `DsoCoreTask.h` **没有 extern 任何 DSO 全局变量**，其它文件只能通过 include 拿到类型与常量

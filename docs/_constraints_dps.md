@@ -89,3 +89,15 @@
 - [ ] **大缓冲一律 `static`**：DpsGraph 采样 3192B + 块缓冲 2080B，合计约 5.4KB 静态 RAM（F407**VE** SRAM 128KB 无 CCM）—— `Task/APP/DpsGraph.c:84`、`Task/APP/DpsGraph.c:94`
 - [ ] **`dps_adc_raw_buf[128]` 为 DMA 半字目标**，必须保持 `uint16_t` 对齐 —— `APP/DpsCoreTask.c:189`
 - [ ] **全工程禁 `printf("%f")`**，一律走 `format.h` 定点格式化（省约 4KB Flash）—— `APP/DpsCoreTask.c:454-501`、`Task/APP/DpsGraph.c:174/337`
+
+## 十一、界面动效（Phase 4 第一批）
+
+- [ ] **DPS 焦点框/快速设置高亮动画统一在 `Start_DpsCoreTask` 主循环里 tick**（同一 `ui_now`，位于 `page_refreshers` 之后）；不要在按键处理里直接画终态，只有打断/整页重绘才 `finish/stop`。焦点框擦除色必须用页面底色 `0x29a7`；快速设置项背景色过渡用 `0x75ff/0x632c`。
+- [ ] **快速设置页高亮必须按 `current_option`**（已修复原来固定 `i==0` 的 P1-18 问题）；项文本格式化用局部 ≥20 字节缓冲，不要再用全局 12 字节 `setN` 缓存。
+- [ ] **DPS 整页重绘（`DrawDpsMainBasicElement` / `DrawDpsGraphPage`）开始必须停止焦点动画**，由整页重绘画终态；快速设置动画只在 `PAGE_QUICK_MENU` 运行，离开后自动停。
+
+## 十二、保护提示动效（Phase 4 第四批）
+
+- [ ] **保护提示文字/警示条必须首帧立即上屏**：`Dps_DrawProtectDialog` 先完整画保护码、OUTPUT OFF、SET CLEAR 和通栏红条，再启动边线动画；禁止改用滑入、延迟入场或遮住文字。
+- [ ] 保护动画只改警示条上下 2px 边线（y146..147 / y205..206）颜色，240ms 从 `0xFFE0` 淡到 `0xF800`；故障分支和 DAC 未就绪分支的 `osDelay(10)` 前都调用 `dps_protect_anim_tick`。
+- [ ] `DrawDpsMainBasicElement` 开头 `dps_protect_anim_stop`；故障清除/整页重画后不能留下高亮边线。

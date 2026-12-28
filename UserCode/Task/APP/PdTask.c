@@ -29,6 +29,7 @@
 #include "os_handles.h"
 #include "CH224A.h"
 #include "UserDefineManage.h"
+#include "gui_anim.h"
 
 /*=============================== 配色 ===============================*/
 #define PD_COL_BG        0x18C5     /* 深蓝底（与自研 GUI 一致） */
@@ -65,6 +66,11 @@
 
 /* 界面统一使用 pd_text（16x16，ASCII + 本 APP 用到的汉字，字库 0:/font/pd_text.bin） */
 #define PD_FONT_W        16U        /* 汉字/数字的固定宽度 */
+
+#define PD_CHIP_ANIM_MS        120U
+#define PD_CHIP_ANIM_STEP_MS   20U
+#define PD_STATUS_ANIM_MS      120U
+#define PD_STATUS_ANIM_STEP_MS 20U
 
 /*=============================== 静态状态 ===============================*/
 typedef struct {
@@ -104,6 +110,16 @@ static char     s_notice[40] = "";
 static char s_txt_volt[12] = "", s_txt_curr[12] = "", s_txt_power[12] = "";
 static char s_txt_status[48] = "";
 
+static GuiAnim_t s_pd_chip_anim;
+static int s_pd_chip_from = -1;
+static int s_pd_chip_to = -1;
+
+static GuiAnim_t s_pd_status_anim;
+static uint16_t s_pd_status_from = 0;
+static uint16_t s_pd_status_to = 0;
+static uint16_t s_pd_status_shown = 0;
+static uint8_t s_pd_status_have = 0;
+
 /*=============================== 绘制 ===============================*/
 static void pd_draw_badges(void) {
     for (uint8_t i = 0; i < 6; i++) {
@@ -123,29 +139,100 @@ static void pd_draw_badges(void) {
     }
 }
 
-static void pd_draw_chip(uint8_t index) {
+static void pd_draw_chip_colors(uint8_t index, uint16_t border_color, uint16_t text_color) {
     uint16_t x = (uint16_t) (PD_CHIP_X0 + index * PD_CHIP_STEP);
-    uint8_t selected = (index == s_sel) ? 1U : 0U;
-    uint8_t dim = (index == (PD_VOLT_NUM - 1U) && !(s_status_raw & CH224A_ST_EPR_EXIST)) ? 1U : 0U;
     const char *text = CH224A_VoltText(s_volts[index]);
 
     lcd_draw_round_rect(x, PD_CHIP_Y, (uint16_t) (x + PD_CHIP_W), (uint16_t) (PD_CHIP_Y + PD_CHIP_H),
                         8, PD_COL_CHIP, 1);
     lcd_draw_round_rect(x, PD_CHIP_Y, (uint16_t) (x + PD_CHIP_W), (uint16_t) (PD_CHIP_Y + PD_CHIP_H),
-                        8, selected ? PD_COL_ACC : PD_COL_CHIP, 0);
-    if (selected) {
-        lcd_draw_round_rect(x, PD_CHIP_Y, (uint16_t) (x + PD_CHIP_W), (uint16_t) (PD_CHIP_Y + PD_CHIP_H),
-                            8, PD_COL_ACC, 0);
-    }
+                        8, border_color, 0);
 
     uint8_t n = (uint8_t) strlen(text);
     uint16_t text_w = (uint16_t) (n * PD_FONT_W) - (uint16_t) (2U * (n - 1U));
     uint16_t tx = (uint16_t) (x + (PD_CHIP_W - text_w) / 2U);
-    uint16_t color = selected ? PD_COL_ACC : (dim ? PD_COL_DIM : PD_COL_TEXT);
-    lcd_draw_string(tx, (uint16_t) (PD_CHIP_Y + 7U), text, &pd_text, color, PD_COL_CHIP, -2);
+    lcd_draw_string(tx, (uint16_t) (PD_CHIP_Y + 7U), text, &pd_text, text_color, PD_COL_CHIP, -2);
+}
+
+static uint16_t pd_chip_unsel_text_color(uint8_t index) {
+    uint8_t dim = (index == (PD_VOLT_NUM - 1U) && !(s_status_raw & CH224A_ST_EPR_EXIST)) ? 1U : 0U;
+    return dim ? PD_COL_DIM : PD_COL_TEXT;
+}
+
+static void pd_draw_chip(uint8_t index) {
+    if (index == s_sel) {
+        pd_draw_chip_colors(index, PD_COL_ACC, PD_COL_ACC);
+    } else {
+        pd_draw_chip_colors(index, PD_COL_CHIP, pd_chip_unsel_text_color(index));
+    }
+}
+
+static void pd_chip_anim_stop(void) {
+    Gui_Anim_Stop(&s_pd_chip_anim);
+    s_pd_chip_from = -1;
+    s_pd_chip_to = -1;
+}
+
+static void pd_chip_anim_finish(void) {
+    if (!Gui_Anim_Active(&s_pd_chip_anim)) {
+        return;
+    }
+    Gui_Anim_Stop(&s_pd_chip_anim);
+    if (s_pd_chip_from >= 0 && s_pd_chip_from != s_pd_chip_to) {
+        pd_draw_chip_colors((uint8_t) s_pd_chip_from, PD_COL_CHIP,
+                            pd_chip_unsel_text_color((uint8_t) s_pd_chip_from));
+    }
+    if (s_pd_chip_to >= 0) {
+        pd_draw_chip_colors((uint8_t) s_pd_chip_to, PD_COL_ACC, PD_COL_ACC);
+    }
+    s_pd_chip_from = -1;
+    s_pd_chip_to = -1;
+}
+
+static void pd_chip_anim_start(int from, int to, uint32_t now_ms) {
+    pd_chip_anim_finish();
+    s_pd_chip_from = from;
+    s_pd_chip_to = to;
+    if (to < 0) {
+        return;
+    }
+    if (from < 0 || from == to) {
+        pd_draw_chip_colors((uint8_t) to, PD_COL_ACC, PD_COL_ACC);
+        s_pd_chip_from = -1;
+        s_pd_chip_to = -1;
+        return;
+    }
+    Gui_Anim_Start(&s_pd_chip_anim, now_ms, PD_CHIP_ANIM_MS, PD_CHIP_ANIM_STEP_MS);
+}
+
+static void pd_chip_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    bool finished = false;
+    if (!Gui_Anim_Poll(&s_pd_chip_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    if (s_pd_chip_from >= 0) {
+        uint16_t unsel = pd_chip_unsel_text_color((uint8_t) s_pd_chip_from);
+        pd_draw_chip_colors((uint8_t) s_pd_chip_from,
+                            Gui_Anim_LerpColor565(PD_COL_ACC, PD_COL_CHIP, progress),
+                            Gui_Anim_LerpColor565(PD_COL_ACC, unsel, progress));
+    }
+    if (s_pd_chip_to >= 0) {
+        uint16_t unsel = pd_chip_unsel_text_color((uint8_t) s_pd_chip_to);
+        pd_draw_chip_colors((uint8_t) s_pd_chip_to,
+                            Gui_Anim_LerpColor565(PD_COL_CHIP, PD_COL_ACC, progress),
+                            Gui_Anim_LerpColor565(unsel, PD_COL_ACC, progress));
+    }
+    if (finished) {
+        s_pd_chip_from = -1;
+        s_pd_chip_to = -1;
+    }
 }
 
 static void pd_draw_page(void) {
+    pd_chip_anim_stop();
+    Gui_Anim_Stop(&s_pd_status_anim);
+    s_pd_status_have = 0;
     lcd_draw_rect(0, 0, 319, 239, PD_COL_BG, 1);
 
     /* 顶栏 */
@@ -188,13 +275,52 @@ static void pd_draw_value(uint16_t x, uint16_t y, const char *text, char *shadow
     lcd_draw_string(x, y, text, &pd_text, color, bg, -2);
 }
 
-static void pd_draw_status(const char *text, uint16_t color) {
-    if (strncmp(s_txt_status, text, sizeof(s_txt_status)) == 0) {
-        return;
-    }
-    (void) snprintf(s_txt_status, sizeof(s_txt_status), "%s", text);
+static void pd_status_redraw(const char *text, uint16_t color) {
     lcd_draw_rect(6, 196, 313, 218, PD_COL_BG, 1);
     lcd_draw_string(12, 198, text, &pd_text, color, PD_COL_BG, 0);
+    s_pd_status_shown = color;
+}
+
+static void pd_draw_status(const char *text, uint16_t color) {
+    bool text_same = (strncmp(s_txt_status, text, sizeof(s_txt_status)) == 0);
+    uint16_t from_color;
+
+    if (text_same && s_pd_status_have && color == s_pd_status_to) {
+        return;
+    }
+
+    from_color = s_pd_status_shown;
+    (void) snprintf(s_txt_status, sizeof(s_txt_status), "%s", text);
+    s_pd_status_to = color;
+
+    if (!s_pd_status_have) {
+        s_pd_status_have = 1;
+        Gui_Anim_Stop(&s_pd_status_anim);
+        pd_status_redraw(text, color);
+        return;
+    }
+
+    /* 文本立即换成新状态，只有文字颜色做旧色→新色过渡，避免延迟可见信息 */
+    Gui_Anim_Stop(&s_pd_status_anim);
+    pd_status_redraw(text, from_color);
+    if (from_color != color) {
+        s_pd_status_from = from_color;
+        Gui_Anim_Start(&s_pd_status_anim, osKernelGetTickCount(),
+                       PD_STATUS_ANIM_MS, PD_STATUS_ANIM_STEP_MS);
+    }
+}
+
+static void pd_status_anim_tick(uint32_t now_ms) {
+    uint16_t progress = 0;
+    bool finished = false;
+    if (!Gui_Anim_Poll(&s_pd_status_anim, now_ms, &progress, &finished)) {
+        return;
+    }
+    pd_status_redraw(s_txt_status,
+                     Gui_Anim_LerpColor565(s_pd_status_from, s_pd_status_to, progress));
+    if (finished) {
+        s_pd_status_shown = s_pd_status_to;
+    }
 }
 
 /*=============================== 状态文本 ===============================*/
@@ -333,10 +459,9 @@ static void pd_select(int8_t dir) {
     if (next == (int8_t) s_sel) {
         return;
     }
+    uint8_t old_sel = s_sel;
     s_sel = (uint8_t) next;
-    for (uint8_t i = 0; i < PD_VOLT_NUM; i++) {
-        pd_draw_chip(i);            /* 只重画这一行，改动成本很低 */
-    }
+    pd_chip_anim_start((int) old_sel, (int) s_sel, osKernelGetTickCount());
     StartBeezer(0);
 }
 
@@ -423,6 +548,9 @@ void Start_PdTask(void *argument) {
         if (osMessageQueueGet(KeyEventQueueHandle, &msg, NULL, 20U) == osOK) {
             pd_key_handler(msg);
         }
+
+        pd_chip_anim_tick(osKernelGetTickCount());
+        pd_status_anim_tick(osKernelGetTickCount());
 
         if (++loops >= PD_REFRESH_LOOPS) {
             loops = 0;

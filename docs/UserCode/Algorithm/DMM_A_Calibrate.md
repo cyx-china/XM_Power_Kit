@@ -47,6 +47,11 @@ DmmACal_Origin_Main ─> DmmACal_Origin_Edit（±1 改 DMM_Current_Original）
 | `static DmmACal_Coefficient_Main_handler(KeyEventMsg_t msg)` | `DMM_A_Calibrate.c:213` | 方向键见上；选下一步即完成：保存 → 返回主页 → 切电压模式 → 关硬件 → 反初始化 ADC |
 | `static DmmACal_Coefficient_Edit_handler(KeyEventMsg_t msg)` | `DMM_A_Calibrate.c:263` | ±0.01 改 `DMM_Current_Factor`（`cal_clamp_f`） |
 
+### 动效挂接（Phase 4 第四批）
+
+- 原点→系数阶段切换后调用 `Cal_ProgressPulse(2)`；只描当前激活步骤框。
+- 保存路径经 `Cal_SaveParamsChecked` 自动显示/停止忙碌 spinner；页面状态机与标定值不受动画影响。
+
 ## 四、依赖关系
 
 - 外部声明（`DMM_A_Calibrate.c:13-16`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`CB_DMM_ADC_ConvCpltCallback`（只注册、不自实现）、`FormatFloatWithTenThousandth`、`DMM_ADC_DeInit`

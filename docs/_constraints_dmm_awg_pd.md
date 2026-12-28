@@ -87,3 +87,16 @@
 | C18 | 实测值来自 SensorTask 的 `Input_Voltage/Current/Power`（INA226，经 I2C1，约 125 ms 一刷） | `UserTask.h:45-47`、`SensorTask.c:43-45`、`:79` |
 | C19 | 界面字体 `pd_text` 固定宽 16 px，居中公式 `n*16 − 2*(n−1)` 依赖等宽字形 | `APP/PdTask.c:66-67`、`:117-119` |
 | C20 | PdTask 栈 512×4 B，入口先自挂起 | `Core/Src/freertos.c:143`、`APP/PdTask.c:404` |
+
+## AWG 界面动效（Phase 4 第一批）
+
+- AWG 参数选择页焦点框（x 100..303、y 行顶-3..+20、半径 12）旧位置淡回 `COLOR_PARAM_BG`、新位置淡入 `COLOR_TITLE_TEXT`（150ms、20ms/步）；由 `awg_focus_anim_tick` 在 `Start_AwgTask` 每轮调用，`DrawAwgMainBasicElement` 整页重绘时停止，长按返回主界面前先 `finish`。
+- AWG 任务队列等待必须保持 20ms 超时（同时驱动数位光标 250ms 闪烁与焦点动画），不能改回 `osWaitForever` 或 0。
+- AWG 波形预览切换时新图必须立即 `DrawWavePreview` 上屏；预览动效只允许在预览框外圈（图像外侧 +1/+2px）画 180ms 高亮边线，禁止覆盖/延迟 212×57 预览图；无 framebuffer 不做逐像素混合。
+
+## DMM/PD 界面动效（Phase 4 第二批）
+
+- DMM 模式框选中过渡由 `dmm_mode_anim_tick` 在 `Start_DmmCoreTask` 每轮驱动；旧/新框的填充 `0x3c38↔0x1908`、边框 `0x3c38↔0x21aa`、文字 `0xffff↔0x8c51` 插值。`DMM_Draw_Mode_Boxes` 开头 `stop`；`dmm_goto_page` 启动动画，不得再直接静态重画模式框。
+- DMM 自动量程换档提示由 `dmm_range_anim_tick` 驱动（150ms、20ms/步）：只有 `dmm_switch_res_range` 真正换档时启动，量程框文字 `0x3c38→0xffff`、边框 `0x3c38→0x21aa`；页面切换/整页重画走 `dmm_draw_range_label` 会先停动画再画静态终态。
+- PD 档位块选中过渡由 `pd_chip_anim_tick` 在 `Start_PdTask` 每轮驱动；只重画旧/新两块的边框和文字，选中色 `PD_COL_ACC`、未选中文字保留 28V 的 `PD_COL_DIM` 语义。`pd_draw_page` 开头 `stop`；`pd_select` 启动动画。
+- PD 状态行过渡由 `pd_status_anim_tick` 驱动（120ms、20ms/步）：`pd_draw_status` 必须**先立即写入新文本**，只对文字颜色做旧色→新色；重复的"文本+目标色"直接返回。整页重画时 `stop` 并清 `s_pd_status_have`。

@@ -37,7 +37,7 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 |---|---|---|---|
 | `Suspend_DpsCoreTask` | 函数 | `UserTask.h:134` | 关输出 → 撤 ADC → 依次挂起 PIDTask / IndevDetectTask / 本任务 |
 | `Resume_DpsCoreTask` | 函数 | `UserTask.h:135` | 复位状态、`PID_Init`、默认 5V/2A、重配 ADC/TIM8，再逆序恢复两个任务 |
-| `Start_DpsCoreTask` | 函数 | `DpsCoreTask.c:880` | 10ms 主循环入口（freertos.c 创建） |
+| `Start_DpsCoreTask` | 函数 | `DpsCoreTask.c:1155` | 10ms 主循环入口（freertos.c 创建） |
 | `Start_PIDTask` | 函数 | `DpsCoreTask.c:1599` | 1ms 保护+PID+DAC 入口（freertos.c 创建） |
 | `CB_DPS_ADC_ConvCpltCallback` | 函数 | `DpsCoreTask.c:561` | ADC 转换完成回调（注册于 `Resume_DpsCoreTask`） |
 | `DPS_ADC_Init` / `DPS_ADC_DeInit` | 函数 | `DpsCoreTask.c:1411`/`1481` | ADC1+DMA2_Stream4 配置/释放 |
@@ -84,13 +84,26 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 | `static void Dps_ResetOutputAndWriteDac(void)` | `DpsCoreTask.c:649` | `PID_ResetOutput()` 后，在 `IIC3_MutexHandle` 内 `MCP4725_WriteFast(&hmcp4725_DC, pid_controller.current_dac)`，保证开输出前 DAC 已落到目标电压位置 |
 | `static void Dps_TurnOutputOn(void)` | `DpsCoreTask.c:665` | 顺序：`IsPowerOn=true` → `DpsSafety_Reset()` → 复位 PID 并写 DAC → `DpsPower_ON()` → 10ms → `DpsRelease_OFF()` → `DpsGnd_ON()` → `DpsDc_ON()` |
 | `static void Dps_TurnOutputOff(void)` | `DpsCoreTask.c:681` | 顺序：`IsPowerOn=false` → `DpsSafety_Disarm()` → `DpsPower_OFF()` → `DpsRelease_ON()`（泄放）→ 80ms → `DpsDc_OFF()` → `DpsGnd_OFF()` |
-| `static void Dps_DrawProtectDialog(void)` | `DpsCoreTask.c:696` | 在 y 146..206 画通栏红条：第一行"OVP/OCP/SCP + OUTPUT OFF"，第二行"SET CLEAR"；先补一条 y144..145 的清底避免"快速设置"按钮残边 |
+| `static void Dps_DrawProtectDialog(const char *code)` | `DpsCoreTask.c:952` | 在 y 146..206 画通栏红条：第一行"OVP/OCP/SCP + OUTPUT OFF"，第二行"SET CLEAR"；先补一条 y144..145 的清底避免"快速设置"按钮残边。文字/警示条画完后启动上下 2px 边线高亮淡出（240ms，0xFFE0→0xF800），不延迟、不遮挡文字 |
+
+### 3.3.1 保护提示边框动效（Phase 4 第四批）
+
+| 函数 | 位置 | 作用 |
+|---|---|---|
+| `static void dps_protect_draw_border(uint16_t color)` | `DpsCoreTask.c:914` | 只重画警示条上下 2px 边线（y146..147、y205..206），不碰保护码/说明文字 |
+| `static void dps_protect_anim_start(void)` | `DpsCoreTask.c:924` | 文字全部画完后启动 240ms、20ms/步高亮淡出（0xFFE0→0xF800） |
+| `static void dps_protect_anim_tick(uint32_t now_ms)` | `DpsCoreTask.c:932` | 故障/DAC 提示挂起期间由主循环每轮驱动；动画结束只保留基础红边 |
+
+- **安全约束**：保护码、OUTPUT OFF、清除说明和通栏警示条先完整上屏，动画只改上下 2px 边线颜色；不做滑入、不做延迟入场、不遮挡文字。
+- `DrawDpsMainBasicElement` 开头停止该动画（故障恢复/切换整页时覆盖）；故障提示分支与 DAC 未就绪分支的 `osDelay(10)` 前都调用 tick。
 
 ### 3.4 数位编辑与快速设置
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
 | `static void digit_page_handler(KeyEventMsg_t, const DigitEditContext_t *)` | `DpsCoreTask.c:733` | 电压/电流共用的数位编辑：UP/左按切换高位、DOWN/右按切低位（循环）、编码器左右 ±`0.01×pow10[数位]`（钳 1..36V / 0.1..10A）、SET 回原页并清下划线。**旋转时先直接写 `*ctx->pTarget`，再调 `SetTargetVoltage/SetTargetCurrent`** |
+| `static const DigitEditContext_t *dps_digit_active_ctx(void)` | `DpsCoreTask.c` 上下文常量之后 | 按 `current_page`/`previous_page` 返回当前数位编辑上下文（主界面/曲线页各一套）；不在编辑页返回 NULL |
+| `static void dps_digit_cursor_tick(uint32_t now_ms)` | 同上 | 250ms 周期闪烁当前选中数位的下划线（亮 `ctx->color` / 灭 0x29a7）；进入编辑页/切换数位后重置计时并点亮，离开编辑页清状态。由 `Start_DpsCoreTask` 每轮调用 |
 | `void volt_digit_handler(KeyEventMsg_t)` | `DpsCoreTask.c:832` | 按 `previous_page` 选主界面或曲线页的电压上下文 |
 | `void curr_digit_handler(KeyEventMsg_t)` | `DpsCoreTask.c:842` | 同上，电流上下文 |
 | `static void apply_quick_set_by_index(uint8_t index)` | `DpsCoreTask.c:853` | `switch` 0..4 → `SetTargetVoltage(UserParam.DPS_Fs_Voltage_N)` + `SetTargetCurrent(UserParam.DPS_Fs_Current_N)`。默认值：4.2V/1A、5V/2A、12V/3A、24V/3A、**36V/10A** |
@@ -99,7 +112,7 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 
 | 函数 | 位置 | 作用 |
 |---|---|---|
-| `void Start_DpsCoreTask(void *argument)` | `DpsCoreTask.c:880` | 启动即 `osThreadSuspend(DpsCoreTaskHandle)` 自挂起；10ms 循环内依次：①跳闸请求处理（`dps_fault_request`）②故障提示挂着时只接受 SET/编码器单击清除 ③按节拍采样曲线 ④取按键队列分发 `page_handlers[current_page]` ⑤`page_refreshers[current_page]()` ⑥`osDelay(10)` |
+| `void Start_DpsCoreTask(void *argument)` | `DpsCoreTask.c:1155` | 启动即 `osThreadSuspend(DpsCoreTaskHandle)` 自挂起；10ms 循环内依次：①跳闸请求处理（`dps_fault_request`）②故障提示挂着时只接受 SET/编码器单击清除 ③按节拍采样曲线 ④取按键队列分发 `page_handlers[current_page]` ⑤`page_refreshers[current_page]()` ⑥同一 `ui_now` 驱动数位光标/焦点框/快速设置动画 tick；故障/DAC 提示分支内驱动保护边线高亮淡出 ⑦`osDelay(10)` |
 | `void Start_PIDTask(void *argument)` | `DpsCoreTask.c:1599` | 启动即自挂起；1ms 循环：`IsPowerOn` 时先 `DpsSafety_Update(Voltage_PID, Current_PID, Target_Voltage, Target_Current, PowerMode, true)`，非 NONE 就 `IsPowerOn=false; DpsPower_OFF(); dps_fault_request=1` 并立刻 continue（**不在控制节拍里 osDelay 泄放**）；否则 `PID_Calculate` → 码值变化或失效标志时加锁写 MCP4725，成功后清 `pid_dac_force_write` |
 
 ### 3.6 绘制
@@ -107,8 +120,8 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 | 函数 | 位置 | 作用 |
 |---|---|---|
 | `static void DrawBar(BarCtx_t *, float value)` | `DpsCoreTask.c:952` | 通用进度条：像素数不变直接返回；减少时先刷底色再画；`last_px` 记录上次宽度。**重画整个轨道后必须手动把 `last_px` 清 0 才会重绘填充** |
-| `static void DrawDpsMainBasicElement(void)` | `DpsCoreTask.c:976` | 主界面全静态框架 + 当前值：三段背景、状态栏三个胶囊、大字号 V/A/W、两条进度条与设定值、开关键（按 `IsPowerOn` 配色）、CV/CC 键（按 `PowerMode`）、快速设置键、光标焦点框、时间/能量；最后把 5 个影子串置空强制下一帧刷新，并同步 `PowerMode_last` |
-| `static void DrawQuickSetPage(void)` | `DpsCoreTask.c:1070` | 左半屏画 5 个快速设置项（`items[]` 表驱动，第 1 项默认高亮；**注意实际高亮固定为 `i==0`**） |
+| `static void DrawDpsMainBasicElement(void)` | `DpsCoreTask.c:1277` | 主界面全静态框架 + 当前值：三段背景、状态栏三个胶囊、大字号 V/A/W、两条进度条与设定值、开关键（按 `IsPowerOn` 配色）、CV/CC 键（按 `PowerMode`）、快速设置键、光标焦点框、时间/能量；最后把 5 个影子串置空强制下一帧刷新，并同步 `PowerMode_last`；开头停止焦点/保护边线动画 |
+| `static void DrawQuickSetPage(void)` | `DpsCoreTask.c:1325` | 左半屏画 5 个快速设置项；高亮按 `current_option` 选择（已修复原来固定第 1 项高亮），文本用局部 20 字节缓冲格式化 |
 | `static void DrawGraphPowerChip(void)` | `DpsCoreTask.c:1653` | 曲线页状态栏右侧 ON/OFF + CV/CC，仅在 `graph_chip_on/mode` 变化时重画 |
 | `static void DrawDpsGraphPage(void)` | `DpsCoreTask.c:1695` | 曲线页整页：状态栏、实测值、设定值+双进度条、焦点框，再调 `DpsGraph_DrawChrome()` 并置 `graph_frame_pending=1` |
 
@@ -125,6 +138,14 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 | `void dsp_graph_page_refresh_handler(void)` | `DpsCoreTask.c:1848` | 150ms 刷状态栏与实测值；时间/风扇计时照常推进（**但曲线页不重画时间**）；`graph_frame_pending` 时 `DpsGraph_DrawFrame(Target_Voltage, Target_Current, IsPowerOn)` |
 | `void dps_digit_page_refresh_handler(void)` | `DpsCoreTask.c:1874` | 按 `previous_page` 分派：从曲线页进入编辑就继续刷曲线页，否则刷主界面（**否则主界面大字会盖掉曲线页**） |
 
+### 3.7.1 界面动效（Phase 4 第一批）
+
+| 函数 | 位置 | 作用 |
+|---|---|---|
+| `dps_focus_anim_start/finish/stop/tick` | `DpsCoreTask.c` 动效区 | 主界面/曲线页焦点框：旧框 150ms 淡到 0x29a7、新框淡入目标色；快速移动先落到终态再重开；`DrawDpsMainBasicElement`/`DrawDpsGraphPage` 整页重绘时停止 |
+| `dps_quick_anim_start/finish/stop/tick` | `DpsCoreTask.c` 动效区 | 快速设置选中项高亮：120ms 旧项→普通色、新项→高亮色；只在 `PAGE_QUICK_MENU` 运行，离开即停 |
+| `dps_quick_draw_item(index,bg)` / `dps_quick_read` | `DpsCoreTask.c` 动效区 | 快速设置项按背景色重画；文本用局部 20 字节缓冲（不再依赖全局 12 字节 setN 缓存） |
+
 ### 3.8 挂起 / 恢复
 
 | 函数 | 位置 | 作用 |
@@ -134,7 +155,7 @@ ADC 中断（TIM8 TRGO → DMA 环形 128 半字）把原始采样换算成 `Vol
 
 ## 四、依赖关系
 
-- 依赖：[PID](../Algorithm/PID.md)（`PID_Init`/`PID_ResetOutput`/`PID_Calculate`/`SetTarget*`）、[DpsSafety](DpsSafety.md)、[DpsGraph](DpsGraph.md)、`UserDefineManage`（`UserParam` 全部 DPS 校准/PID/快速设置字段）、`SwitchManager`（`DpsPower_ON/OFF`、`DpsRelease_*`、`DpsDc_*`、`DpsGnd_*`、`AdcTim_ON/OFF`、`MCP4725`）、`lcd_draw_api`/`graphics`/`font`/`format`、`cmsis_os2`
+- 依赖：[PID](../Algorithm/PID.md)（`PID_Init`/`PID_ResetOutput`/`PID_Calculate`/`SetTarget*`）、[DpsSafety](DpsSafety.md)、[DpsGraph](DpsGraph.md)、`UserDefineManage`（`UserParam` 全部 DPS 校准/PID/快速设置字段）、`SwitchManager`（`DpsPower_ON/OFF`、`DpsRelease_*`、`DpsDc_*`、`DpsGnd_*`、`AdcTim_ON/OFF`、`MCP4725`）、`lcd_draw_api`/`graphics`/`font`/`format`、`cmsis_os2`、[gui_anim](../Gui/gui_anim.md)（焦点框/快速设置高亮/数位光标用缓动与插值）
 - 被依赖：`PageSelectTask.c:75/89`（`Suspend/Resume`）、`DPS_Calibrate.c`（`DPS_Cal_CaptureStart/Stop`、`Suspend_DpsCoreTask`、直接改 `IsPowerOn`、`osThreadResume(PIDTaskHandle)`）
 - 同步原语：`IIC3_MutexHandle`（与 PIDTask、校准三条路径串行化 I2C3 上的 MCP4725）、`KeyEventQueueHandle`、`AppSwitchQueueHandle`
 
@@ -199,6 +220,7 @@ PageSelectTask → Suspend_DpsCoreTask()  → osThreadSuspend(PIDTask) / Suspend
 
 - 前端失调随输出电压线性上升（≈2mA/V），由校准页"电流原点"扫描拟合出 `DPS_Current_Zero_K`（计数/V）/`_B`（计数），默认 K=B=0 即**出厂不做补偿**。
 - **必须先补偿再做 IIR**（`DpsCoreTask.c:591`），否则 `Current_PID` 带假电流，高压下 CC 环误判。
+- **数位光标闪烁的下划线底色**：DPS 主界面/曲线页编辑区的背景都是 0x29a7，`dps_digit_cursor_tick` 用 0x29a7 擦下划线；改页面背景色时必须同步，否则闪烁会留下亮线或暗块。
 - **只在 `IsPowerOn` 时补偿**（`DpsCoreTask.c:597-600`）：输出关闭时采样电阻共模为 0V，固定失调已由 `DPS_Current_Original` 校准掉；若关输出仍套拟合线，会把截距 B 再加一遍，把零点推偏约 1 计数（≈3.2mA）。
 - 补偿量按 **`raw_voltage`（已乘 `DPS_Voltage_Factor` 的实际电压）** 计算，K 的量纲是"计数/V"，不是"计数/LSB"。
 - 粗偏移 `DPS_Current_Original` 为 0 时说明该板没跑过"电流零点"校准（`gui_diag.c:67` 用 `UserParam_IsDefault` 检测）。
@@ -220,7 +242,8 @@ PageSelectTask → Suspend_DpsCoreTask()  → osThreadSuspend(PIDTask) / Suspend
 
 ## 六、待确认
 
-- `DrawQuickSetPage` 与 `quick_menu_handler` 的项高亮都用 `(i == 0) ? 高亮 : 普通`（`DpsCoreTask.c:1109`、`1365`），没有用 `current_option`/`previous_option`——快速设置页**永远高亮第 1 项**，与实际选中项不一致。`quick_menu_handler` 后半段用 `sel` 区分当前/上一项，但颜色仍是 `sel==0` 决定，逻辑上正确；疑为重构遗留。
+- ~~快速设置高亮固定第 1 项~~ 已修复（Phase 4 第一批）：`DrawQuickSetPage` 按 `current_option` 画高亮，`quick_menu_handler` 切换时启动 120ms 背景色过渡；原来 `quick_menu_handler` 的上一项/当前项颜色逻辑保留为过渡两端。
+- DPS 主界面/曲线页焦点框现在做 150ms 颜色淡出/淡入（`dps_focus_anim_*`）；快速设置项高亮做 120ms 过渡（`dps_quick_anim_*`）。两者都由 `Start_DpsCoreTask` 每轮在 `page_refreshers` 之后统一 tick，不要在按键处理里直接画终态（`dps_focus_anim_finish` 只在打断或整页重绘时用）。
 - `DrawDpsMainBasicElement` 里 `mode_bg = PowerMode ? 0x869f : 0xec10`，而 `UpdateLableValues` 里 `bg = PowerMode ? 0x869f : 0xec10` 与之相同，但主界面刷新用的是 `0x869f/0xec10`，曲线页 `DrawGraphPowerChip` 用的是 `0xf980/0xef7d`——两页 CC 颜色不同，是否有意未注明。
 - `dps_main_page_refresh_handler` 的注释写"每150ms更新一次（15×10ms）// 8帧/s"，150ms 实为约 6.7 帧/s，注释数字不准确。
 - `(uint16_t)(bar->x1 - bar->x0)` 当 `bar->x1 < bar->x0` 时会回绕成大正数，当前四套 `BarCtx_t` 都是 `x0 < x1`，未被触发。

@@ -230,6 +230,7 @@ static void DmmRCal_R2k_Origin_Main_handler(KeyEventMsg_t msg) {
             lcd_draw_string(28, 52, "原点校准", &yahei16x16, 0xFFFF, 0x632C, 2);
             lcd_draw_round_rect(115,47,205,73,8,0x048A,1);
             lcd_draw_string(125, 52, "电压校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+            Cal_ProgressPulse(1U);
 
             lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
             lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
@@ -311,6 +312,7 @@ static void DmmRCal_R2K_Voltage_Main_handler(KeyEventMsg_t msg){
         lcd_draw_string(125, 52, "电压校准", &yahei16x16, 0xDEFB, 0x632C, 2);
         lcd_draw_round_rect(212,47,302,73,8,0x048A,1);
         lcd_draw_string(222, 52, "测量校准", &yahei16x16, 0xDEFB, 0x048A, 2);
+        Cal_ProgressPulse(2U);
 
         lcd_draw_round_rect(15,158,305,188,8,0x29a7,1);
         lcd_draw_round_rect(15,158,305,188,8,0x632C,0);
