@@ -149,7 +149,7 @@ static const CalStep_t cal_steps[] = {
 };
 #define CAL_STEP_NUM (sizeof(cal_steps) / sizeof(cal_steps[0]))
 
-// 单档校准：10 秒内没把读数调到 128 就判定失败
+// 单档校准：10 秒内没把读数调进目标窗口就判定失败（X16/X32 为 128±2，其余为 128）
 // （输入悬空、信号源没开、或一直饱和时，原实现是 while(1) 死等，只能断电重启）
 #define DSO_CAL_STEP_TIMEOUT_MS  (10000U)
 
@@ -157,6 +157,8 @@ static bool CalibrateSingleStep(const CalStep_t *step) {
     char buf[64];
     uint8_t stable_cnt = 0;
     uint32_t start_tick = osKernelGetTickCount();
+    // X16/X32 高倍率档位的零点噪声较大，允许落在 128±2 计数窗口内；X1..X8 仍要求精确 128。
+    const int16_t tol = (step->amp_val == Amp_X16 || step->amp_val == Amp_X32) ? 2 : 0;
 
     OSC_Magnify_Ctrl(step->magnify_val);
     DsoCal_Amp_Current = step->amp_val;
@@ -167,12 +169,13 @@ static bool CalibrateSingleStep(const CalStep_t *step) {
     lcd_draw_string(25,165, buf, &yahei16x16,0xdf3c,0x29a7,1);
 
     while(1) {
-        if (DSO_AVG_ADC_VAL == 128) {
+        const int16_t avg = DSO_AVG_ADC_VAL;
+        if ((avg >= 128 - tol) && (avg <= 128 + tol)) {
             if (++stable_cnt >= 10) break; // 10 * 100ms = 1s
         } else {
             stable_cnt = 0;
-            if (DSO_AVG_ADC_VAL > 128) *step->original_param = cal_clamp_i16((int32_t) *step->original_param - 1, CAL_OFFSET_MIN, CAL_OFFSET_MAX);
-            else if (DSO_AVG_ADC_VAL < 128) *step->original_param = cal_clamp_i16((int32_t) *step->original_param + 1, CAL_OFFSET_MIN, CAL_OFFSET_MAX);
+            if (avg > 128) *step->original_param = cal_clamp_i16((int32_t) *step->original_param - 1, CAL_OFFSET_MIN, CAL_OFFSET_MAX);
+            else if (avg < 128) *step->original_param = cal_clamp_i16((int32_t) *step->original_param + 1, CAL_OFFSET_MIN, CAL_OFFSET_MAX);
         }
 
         fmt_fixed(Current_Voltage_str, sizeof(Current_Voltage_str), DSO_CAL_VOLTAGE, 3, 6, FMT_SIGN | FMT_ZERO_PAD);

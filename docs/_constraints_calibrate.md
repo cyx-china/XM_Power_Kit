@@ -39,15 +39,15 @@
 ## D. 示波器校准（DSO_Calibrate.c）
 
 - D1 `DSO_AVG_ADC_VAL` 必须是 `int16_t`（`uint8_t` 会在 `sum>>7≈265` 处回绕，判据反向、永远校不到 128）：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:24-27`
-- D2 偏置累加必须每点转 `int32`（`uint32 sum` 遇到负偏置会加进 42 亿）：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:461-470`
-- D3 偏置校正后必须钳到 0..255，与显示通路一致：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:467-468`
-- D4 单档原点校准超时 10000ms 必须返回失败，禁止 `while(1)` 死等：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:154`、`:182-188`
-- D5 单档失败时必须同时清 `Is_Busy` 与 `Is_Origin_Cal`：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:211-215`
+- D2 偏置累加必须每点转 `int32`（`uint32 sum` 遇到负偏置会加进 42 亿）：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:476-485`
+- D3 偏置校正后必须钳到 0..255，与显示通路一致：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:482-483`
+- D4 单档原点校准超时 10000ms 必须返回失败，禁止 `while(1)` 死等：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:154`、`:185-191`
+- D5 单档失败时必须同时清 `Is_Busy` 与 `Is_Origin_Cal`：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:214-221`
 - D6 `Is_Busy` 必须是文件私有 `static`：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:32`
-- D7 ADC 回调里的 `return` 必须在 `AdcTim_OFF()` 之前，否则 TIM8 永久停掉：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:439`
-- D8 ADC 回调在 DMA 中断上下文，禁止 `osDelay` / 取互斥锁 / 调 LCD：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:438-476`
-- D9 原点校准每档要求读数恰好 128 且连续稳定 1s（10×100ms）：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:169-171`
-- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:264-273`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:755`
+- D7 ADC 回调里的 `return` 必须在 `AdcTim_OFF()` 之前，否则 TIM8 永久停掉：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:454`
+- D8 ADC 回调在 DMA 中断上下文，禁止 `osDelay` / 取互斥锁 / 调 LCD：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:453-491`
+- D9 原点校准 X1..X8 要求读数等于 128，X16/X32 允许 128±2 计数窗口；进入窗口并连续稳定 1s（10×100ms）才成功，超时仍失败：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:156-179`
+- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:273-282`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:755`
 
 ## E. 信号源校准（AWG_Calibrate.c）
 
