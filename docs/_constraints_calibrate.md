@@ -47,7 +47,7 @@
 - D7 ADC 回调里的 `return` 必须在 `AdcTim_OFF()` 之前，否则 TIM8 永久停掉：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:454`
 - D8 ADC 回调在 DMA 中断上下文，禁止 `osDelay` / 取互斥锁 / 调 LCD：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:453-491`
 - D9 原点校准 X1..X8 要求读数等于 128，X16/X32 允许 128±2 计数窗口；进入窗口并连续稳定 1s（10×100ms）才成功，超时仍失败：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:156-179`
-- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:273-282`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:755`
+- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:273-282`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:958`
 
 ## E. 信号源校准（AWG_Calibrate.c）
 

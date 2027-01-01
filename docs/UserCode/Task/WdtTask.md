@@ -46,7 +46,7 @@
 | `WDT_INDEV` | `IndevDetectTask.c:45` | 10 ms |
 | `WDT_DPS` | `DpsCoreTask.c:927` | 1 ms |
 | `WDT_PID` | `DpsCoreTask.c:1713` | 1 ms（`Start_PIDTask` 循环首） |
-| `WDT_DSO` | `DsoCoreTask.c:419` | 采集/绘制循环（10 ms 量级，时基 100 ms/div 时可达 1250 ms） |
+| `WDT_DSO` | `DsoCoreTask.c:496` | 采集/绘制循环（10 ms 量级，时基 100 ms/div 时可达 1250 ms） |
 | `WDT_AWG` | `AwgTask.c:799` | 事件驱动（等按键时阻塞，故期限 0） |
 | `WDT_DMM` | `DmmCoreTask.c:183` | 10 ms |
 | `WDT_PD` | `PdTask.c:422` | 轮询 20 ms 超时 |

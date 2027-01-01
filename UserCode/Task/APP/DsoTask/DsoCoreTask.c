@@ -129,6 +129,55 @@ static GuiAnim_t s_dso_sel_anim;
 static int s_dso_sel_from = -1;
 static int s_dso_sel_to = -1;
 
+// ---------------- 长按 SET 显示的电压/时间参数叠层 ----------------
+// 波形区 19..219，参数栏 221..239；叠层固定在波形区底部，显示时只画叠层以上的波形。
+// 字体使用 DPS 曲线当前值小标签的 Mono5x7（5x7），两行各四项：第一行电压，第二行时间。
+#define DSO_MEAS_X0             9U
+#define DSO_MEAS_Y0             188U
+#define DSO_MEAS_X1             309U
+#define DSO_MEAS_Y1             219U
+#define DSO_MEAS_TEXT_Y         192U
+#define DSO_MEAS_ROW_H          16U
+#define DSO_MEAS_ROWS           2U
+#define DSO_MEAS_COLS           4U
+#define DSO_MEAS_VALUE_W        49U
+#define DSO_MEAS_SLOT_W         74U
+#define DSO_MEAS_VALUE_X_OFF    25U
+#define DSO_WAVE_Y0             19U
+#define DSO_WAVE_ROWS           201U
+#define DSO_MEAS_REFRESH_MS     200U      // 数值文字最多 5 Hz 刷新，避免每帧刷小字
+#define DSO_MEAS_BG_COLOR       0x1082
+#define DSO_MEAS_BORDER_COLOR   0x52AA
+#define DSO_MEAS_LABEL_COLOR    0x9CF3
+#define DSO_MEAS_VALUE_COLOR    0xFFFF
+#define DSO_TIME_MIN_AMP_CODES  8U        // 峰值差低于 8 码时不做边沿时间测量
+#define DSO_TIME_MAX_EDGES      32U       // 时间参数最多统计帧内前 32 个完整边沿
+#define DSO_TIME_RISE_VALID     0x01U
+#define DSO_TIME_FALL_VALID     0x02U
+#define DSO_TIME_POSPW_VALID    0x04U
+#define DSO_TIME_NEGPW_VALID    0x08U
+
+typedef struct {
+    float   vmax;        // 相对输入 0 V 的最大值 (V)
+    float   vmin;        // 相对输入 0 V 的最小值 (V)
+    float   vavg;        // 同一帧原始采样的算术平均 (V)
+    float   vrms;        // 同一帧原始采样的有效值 (V)，含直流分量
+    float   rise_time;   // 上升时间 (s)，10%～90% 幅度阈值
+    float   fall_time;   // 下降时间 (s)，90%～10% 幅度阈值
+    float   pos_width;   // 正脉宽 (s)，50% 阈值的上升沿到下降沿
+    float   neg_width;   // 负脉宽 (s)，50% 阈值的下降沿到上升沿
+    uint8_t timing_valid; // DSO_TIME_*_VALID 位图，单独标示四种时间参数
+    bool    valid;       // 当前设置下是否已有有效帧
+    bool    clipped;     // 原始 ADC 触到 0 或 255，数值按近似值显示
+} DsoMeasurements_t;
+
+static DsoMeasurements_t s_dso_meas;
+static bool s_dso_meas_show = false;
+static uint32_t s_dso_meas_tick = 0;
+static char s_dso_meas_last[8][12];
+static const char *const s_dso_meas_labels[8] = {"VMAX", "VMIN", "VAVG", "VRMS", "TR", "TF", "+PW", "-PW"};
+static const uint16_t s_dso_meas_label_x[4] = {12U, 86U, 160U, 234U};
+
 /* ============================ 函数声明 ============================ */
 // 界面绘制与刷新函数
 static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset);
@@ -138,6 +187,12 @@ static void dso_sel_anim_stop(void);
 static void dso_sel_anim_finish(void);
 static void dso_sel_anim_start(int from, int to, uint32_t now_ms);
 static void dso_sel_anim_tick(uint32_t now_ms);
+static uint16_t Dso_WaveVisibleRows(void);
+static uint16_t Dso_Mono5x7Width(const char *text, int8_t spacing);
+static void Dso_DrawMeasurePanel(void);
+static void Dso_ToggleMeasureOverlay(void);
+static void Dso_InvalidateMeasurements(void);
+static void Refresh_DsoMeasureOverlay(bool force);
 
 // 触发相关函数
 static void TriggerHandler(void);
@@ -163,6 +218,7 @@ static void Calculate_WaveParas(void);
 static void format_frequency(float freq_khz, char *buffer, size_t buffer_size);
 static void format_percentage(float value, char *buffer, size_t buffer_size);
 static void format_voltage(float voltage_v, char *buffer, size_t buffer_size);
+static void format_time(float seconds, char *buffer, size_t buffer_size);
 
 // 中断回调函数
 void CB_Trigger_CaptureCallback(TIM_HandleTypeDef *htim);
@@ -381,6 +437,8 @@ void Start_DsoCoreTask(void *argument) {
             Refresh_DSO_Waveform(DSO_SAMPLE_SHOW_BUFFER, offset_h, offset_w);
             // 参数一变就更新（Refresh_WaveInfo 内部按字符串比较，没变化不会重画）
             Refresh_WaveInfo();
+            // 两行八项参数叠层按 5 Hz 更新，隐藏时不产生文字刷新
+            Refresh_DsoMeasureOverlay(false);
 
             // 重置状态标志
             Is_conv_finish = false;
@@ -596,6 +654,8 @@ static void DrawDsoMainBasicElement(void) {
  */
 static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset) {
     static int16_t last_group_y = -1;
+    const uint16_t rows = Dso_WaveVisibleRows();
+    const int16_t last_row = (int16_t) rows - 1;
     int16_t final_h_offset = software_offset - h_offset;
     int16_t start_sample_idx = 150 + final_h_offset;
     if (start_sample_idx < 0) start_sample_idx = 0;
@@ -610,7 +670,7 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
     for (uint8_t col_block = 0; col_block < 37; col_block++) {
         uint16_t* dst = grid_buffer;
         // 填充网格背景
-        for (uint16_t row = 0; row < 201; row++) {
+        for (uint16_t row = 0; row < rows; row++) {
             uint8_t byte = grid_data[row][col_block];
             *dst++ = (byte & 0x80) ? GRID_COLOR : BG_COLOR;
             *dst++ = (byte & 0x40) ? GRID_COLOR : BG_COLOR;
@@ -634,14 +694,16 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
         if (last_group_y != -1) {
             int16_t min_y = (last_group_y < y_cols[0]) ? last_group_y : y_cols[0];
             int16_t max_y = (last_group_y > y_cols[0]) ? last_group_y : y_cols[0];
+            if (max_y > last_row) max_y = last_row;
             for (int16_t y = min_y; y <= max_y; y++) grid_buffer[y * 8 + 0] = WAVE_COLOR;
-        } else {
+        } else if (y_cols[0] <= last_row) {
             grid_buffer[y_cols[0] * 8 + 0] = WAVE_COLOR;
         }
         // 绘制当前列内部的波形线段
         for (uint8_t i = 0; i < 7; i++) {
             int16_t min_y = (y_cols[i] < y_cols[i+1]) ? y_cols[i] : y_cols[i+1];
             int16_t max_y = (y_cols[i] > y_cols[i+1]) ? y_cols[i] : y_cols[i+1];
+            if (max_y > last_row) max_y = last_row;
             for (int16_t y = min_y; y <= max_y; y++) grid_buffer[y * 8 + (i+1)] = WAVE_COLOR;
         }
 
@@ -652,7 +714,7 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
             const int16_t tx1 = tri_wave_x0 - i;
             const int16_t tx2 = tri_wave_x0 + i;
             const int16_t ty = tri_wave_y0 - i;
-            if (ty < 0 || ty > 200) continue;
+            if (ty < 0 || ty > last_row) continue;
 
             const int16_t dx1 = (tx1 > blk_x_start) ? tx1 : blk_x_start;
             const int16_t dx2 = (tx2 < blk_x_end) ? tx2 : blk_x_end;
@@ -664,7 +726,8 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
         }
 
         // 输出到LCD
-        lcd_draw_data(9 + col_block * 8, 19, 9 + col_block * 8 + 7, 219, grid_buffer, 1608);
+        lcd_draw_data(9 + col_block * 8, DSO_WAVE_Y0, 9 + col_block * 8 + 7,
+                      (uint16_t) (DSO_WAVE_Y0 + rows - 1U), grid_buffer, (uint16_t) (rows * 8U));
         last_group_y = y_cols[7];
     }
 
@@ -672,7 +735,7 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
     uint8_t last_col_block = 37;
     uint16_t* dst_last = grid_buffer;
     // 填充网格背景
-    for (uint16_t row = 0; row < 201; row++) {
+    for (uint16_t row = 0; row < rows; row++) {
         uint8_t byte = grid_data[row][last_col_block];
         *dst_last++ = (byte & 0x80) ? GRID_COLOR : BG_COLOR;
         *dst_last++ = (byte & 0x40) ? GRID_COLOR : BG_COLOR;
@@ -693,11 +756,13 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
     if (last_group_y != -1) {
         int16_t min_y = (last_group_y < y_cols_last[0]) ? last_group_y : y_cols_last[0];
         int16_t max_y = (last_group_y > y_cols_last[0]) ? last_group_y : y_cols_last[0];
+        if (max_y > last_row) max_y = last_row;
         for (int16_t y = min_y; y <= max_y; y++) grid_buffer[y * 5 + 0] = WAVE_COLOR;
     }
     for (uint8_t i = 0; i < 4; i++) {
         int16_t min_y = (y_cols_last[i] < y_cols_last[i+1]) ? y_cols_last[i] : y_cols_last[i+1];
         int16_t max_y = (y_cols_last[i] > y_cols_last[i+1]) ? y_cols_last[i] : y_cols_last[i+1];
+        if (max_y > last_row) max_y = last_row;
         for (int16_t y = min_y; y <= max_y; y++) grid_buffer[y * 5 + (i+1)] = WAVE_COLOR;
     }
 
@@ -708,7 +773,7 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
         const int16_t tx1 = tri_wave_x0 - i;
         const int16_t tx2 = tri_wave_x0 + i;
         const int16_t ty = tri_wave_y0 - i;
-        if (ty < 0 || ty > 200) continue;
+        if (ty < 0 || ty > last_row) continue;
 
         const int16_t dx1 = (tx1 > blk_x_start_last) ? tx1 : blk_x_start_last;
         const int16_t dx2 = (tx2 < blk_x_end_last) ? tx2 : blk_x_end_last;
@@ -720,7 +785,8 @@ static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, i
     }
 
     // 输出最后列到LCD
-    lcd_draw_data(9 + last_col_block * 8, 19, 9 + last_col_block * 8 + 4, 219, grid_buffer, 1005);
+    lcd_draw_data(9 + last_col_block * 8, DSO_WAVE_Y0, 9 + last_col_block * 8 + 4,
+                  (uint16_t) (DSO_WAVE_Y0 + rows - 1U), grid_buffer, (uint16_t) (rows * 5U));
 }
 
 /**
@@ -1111,6 +1177,211 @@ void DSO_BuildShowBuffer(void) {
     }
 }
 
+/* ============================ 时间参数边沿测量 ============================ */
+/**
+ * @brief  相邻采样点之间对阈值交点做线性插值，返回相对帧起点的时间 (s)
+ * @note   调用时 i0/i1 必须相邻，且两点跨过 threshold。
+ */
+static float Dso_TimeCross(const uint8_t *raw, uint16_t i0, uint16_t i1, float threshold, float dt) {
+    const float v0 = (float) raw[i0];
+    const float v1 = (float) raw[i1];
+    const float dv = v1 - v0;
+    float frac = 0.0f;
+
+    if (dv > 1e-6f || dv < -1e-6f) frac = (threshold - v0) / dv;
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    return ((float) i0 + frac) * dt;
+}
+
+/**
+ * @brief  从同一帧原始采样计算上升/下降时间与正/负脉宽
+ * @param  raw      已按触发位置排序的 2881 点原始缓冲（未拉伸，采样间隔=1/sample_rate）
+ * @param  raw_min  当前帧原始码最小值
+ * @param  raw_max  当前帧原始码最大值
+ * @note   50% 边沿用 10% 幅度的迟滞状态机识别，边沿时刻线性插值到 50% 幅度；
+ *         上升/下降时间分别为 10%→90% 和 90%→10%；正/负脉宽分别为 50% 上升沿→下降沿、
+ *         下降沿→上升沿。四项分别统计帧内最多前 32 个完整事件的平均值，无有效事件时对应位无效。
+ */
+static void Dso_MeasureTiming(const uint8_t *raw, uint8_t raw_min, uint8_t raw_max) {
+    const float dt = 1.0f / (float) time_base[TimeBase].sample_rate;
+    const float span = (float) (raw_max - raw_min);
+    const float low10 = (float) raw_min + span * 0.10f;
+    const float mid = (float) raw_min + span * 0.50f;
+    const float high90 = (float) raw_min + span * 0.90f;
+    float hyst;
+    float low_hyst;
+    float high_hyst;
+    uint8_t state = 0U;                 // 0=未定，1=低电平，2=高电平（20% 迟滞）
+    uint16_t edges = 0U;
+    bool have_rise = false;             // 已记录上升沿，等待下降沿完成正脉宽
+    bool have_fall = false;             // 已记录下降沿，等待上升沿完成负脉宽
+    float last_rise = 0.0f;
+    float last_fall = 0.0f;
+    float rise_sum = 0.0f;
+    float fall_sum = 0.0f;
+    float pos_sum = 0.0f;
+    float neg_sum = 0.0f;
+    uint16_t rise_cnt = 0U;
+    uint16_t fall_cnt = 0U;
+    uint16_t pos_cnt = 0U;
+    uint16_t neg_cnt = 0U;
+
+    s_dso_meas.rise_time = 0.0f;
+    s_dso_meas.fall_time = 0.0f;
+    s_dso_meas.pos_width = 0.0f;
+    s_dso_meas.neg_width = 0.0f;
+    s_dso_meas.timing_valid = 0U;
+
+    if (span < (float) DSO_TIME_MIN_AMP_CODES) return;
+    hyst = span * 0.10f;
+    if (hyst < 1.0f) hyst = 1.0f;
+    low_hyst = mid - hyst;
+    high_hyst = mid + hyst;
+
+    if ((float) raw[0] >= high_hyst) state = 2U;
+    else if ((float) raw[0] <= low_hyst) state = 1U;
+
+    for (uint16_t i = 1U; i < SORTED_BUF_SIZE && edges < DSO_TIME_MAX_EDGES; i++) {
+        const float v = (float) raw[i];
+
+        if (state == 0U) {
+            if (v >= high_hyst) state = 2U;
+            else if (v <= low_hyst) state = 1U;
+            continue;
+        }
+
+        if (state == 1U) {
+            uint16_t j;
+            uint16_t m;
+            int32_t k;
+            float t50;
+            float t10;
+            bool reached90 = false;
+
+            if (v < high_hyst) continue;
+
+            /* 找到本次高于 50% 的连续段起点，再插值得到真正的 50% 上升交点 */
+            j = i;
+            while (j > 0U && (float) raw[j - 1U] >= mid) j--;
+            if (j == 0U || (float) raw[j] < mid) continue;
+            t50 = Dso_TimeCross(raw, (uint16_t) (j - 1U), j, mid, dt);
+            state = 2U;
+            edges++;
+
+            if (have_rise) {
+                pos_sum += t50 - last_rise;
+                pos_cnt++;
+            }
+            have_rise = true;
+            last_rise = t50;
+            if (have_fall) {
+                neg_sum += t50 - last_fall;
+                neg_cnt++;
+                have_fall = false;
+            }
+
+            /* 10% 交点：从 50% 交点向后找最近一次从低到高越过 low10 的位置 */
+            k = (int32_t) j - 1;
+            while (k >= 0 && (float) raw[k] > low10) k--;
+            if (k < 0) continue;
+            t10 = Dso_TimeCross(raw, (uint16_t) k, (uint16_t) (k + 1), low10, dt);
+
+            /* 90% 交点：只允许在本边沿内向前找，遇到回到 50% 以下即放弃 */
+            m = j;
+            if ((float) raw[m] >= high90) {
+                reached90 = true;
+            } else {
+                while (m + 1U < SORTED_BUF_SIZE) {
+                    m++;
+                    if ((float) raw[m] >= high90) { reached90 = true; break; }
+                    if ((float) raw[m] <= mid) break;
+                }
+            }
+            if (reached90 && m > 0U && (float) raw[m - 1U] < high90) {
+                const float t90 = Dso_TimeCross(raw, (uint16_t) (m - 1U), m, high90, dt);
+                const float tr = t90 - t10;
+                if (tr > 0.0f) {
+                    rise_sum += tr;
+                    rise_cnt++;
+                }
+            }
+        } else { /* state == 2U */
+            uint16_t j;
+            uint16_t m;
+            int32_t k;
+            float t50;
+            float t90;
+            bool reached10 = false;
+
+            if (v > low_hyst) continue;
+
+            /* 找到本次不高于 50% 的连续段起点，再插值得到真正的 50% 下降交点 */
+            j = i;
+            while (j > 0U && (float) raw[j - 1U] <= mid) j--;
+            if (j == 0U || (float) raw[j] > mid) continue;
+            t50 = Dso_TimeCross(raw, (uint16_t) (j - 1U), j, mid, dt);
+            state = 1U;
+            edges++;
+
+            if (have_rise) {
+                pos_sum += t50 - last_rise;
+                pos_cnt++;
+                have_rise = false;
+            }
+            have_fall = true;
+            last_fall = t50;
+
+            /* 90% 交点：从 50% 交点向前找，途中回到 50% 及以下即放弃 */
+            k = (int32_t) j - 1;
+            while (k >= 0) {
+                if ((float) raw[k] >= high90) break;
+                if ((float) raw[k] <= mid) { k = -1; break; }
+                k--;
+            }
+            if (k < 0) continue;
+            t90 = Dso_TimeCross(raw, (uint16_t) k, (uint16_t) (k + 1), high90, dt);
+
+            /* 10% 交点：只允许在本边沿内向前找，遇到回到 50% 及以上即放弃 */
+            m = j;
+            if ((float) raw[m] <= low10) {
+                reached10 = true;
+            } else {
+                while (m + 1U < SORTED_BUF_SIZE) {
+                    m++;
+                    if ((float) raw[m] <= low10) { reached10 = true; break; }
+                    if ((float) raw[m] >= mid) break;
+                }
+            }
+            if (reached10 && m > 0U && (float) raw[m - 1U] > low10) {
+                const float t10 = Dso_TimeCross(raw, (uint16_t) (m - 1U), m, low10, dt);
+                const float tf = t10 - t90;
+                if (tf > 0.0f) {
+                    fall_sum += tf;
+                    fall_cnt++;
+                }
+            }
+        }
+    }
+
+    if (rise_cnt > 0U) {
+        s_dso_meas.rise_time = rise_sum / (float) rise_cnt;
+        s_dso_meas.timing_valid |= DSO_TIME_RISE_VALID;
+    }
+    if (fall_cnt > 0U) {
+        s_dso_meas.fall_time = fall_sum / (float) fall_cnt;
+        s_dso_meas.timing_valid |= DSO_TIME_FALL_VALID;
+    }
+    if (pos_cnt > 0U) {
+        s_dso_meas.pos_width = pos_sum / (float) pos_cnt;
+        s_dso_meas.timing_valid |= DSO_TIME_POSPW_VALID;
+    }
+    if (neg_cnt > 0U) {
+        s_dso_meas.neg_width = neg_sum / (float) neg_cnt;
+        s_dso_meas.timing_valid |= DSO_TIME_NEGPW_VALID;
+    }
+}
+
 /* ============================ 波形参数计算与格式化函数 ============================ */
 /**
  * @brief  计算波形参数（频率、占空比、峰峰值）
@@ -1125,10 +1396,14 @@ static void Calculate_WaveParas(void) {
     const uint8_t *raw = raw_sorted_buf;
     uint8_t raw_max = raw[0];                        // 波形最大值
     uint8_t raw_min = raw[0];                        // 波形最小值
+    uint32_t raw_sum = 0U;                           // 一帧原始码值之和
+    uint32_t raw_sq_sum = 0U;                        // 一帧原始码值平方和，2881×255² < 2^32
 
     // 遍历原始缓冲区统计最大/最小值
-    for (uint16_t i = 1; i < SORTED_BUF_SIZE; i++) {
+    for (uint16_t i = 0; i < SORTED_BUF_SIZE; i++) {
         uint8_t val = raw[i];
+        raw_sum += val;
+        raw_sq_sum += (uint32_t) val * val;
         if (val > raw_max) raw_max = val;
         if (val < raw_min) raw_min = val;
     }
@@ -1138,6 +1413,22 @@ static void Calculate_WaveParas(void) {
     float zoom = div_base[V_div].zoom_factor;
     if (zoom < 0.01f) zoom = 0.01f;                  // 防除零（理论上不会发生）
     Wave_Vpp = (float)(raw_max - raw_min) * zoom / 256.0f * (div_base[V_div].div_value * 8.0f);
+
+    // 四项绝对电压参数：必须先去掉各档零点误差再缩放，不能直接用 8 位显示码换算。
+    const float volts_per_code = zoom / 256.0f * (div_base[V_div].div_value * 8.0f);
+    const float mean_raw = (float) raw_sum / (float) SORTED_BUF_SIZE;
+    const float mean_sq_raw = (float) raw_sq_sum / (float) SORTED_BUF_SIZE;
+    const float zero_err = (float) Current_Original_Offset() - 128.0f;
+    float mean_sq_cal = mean_sq_raw + 2.0f * zero_err * mean_raw + zero_err * zero_err;
+    if (mean_sq_cal < 0.0f) mean_sq_cal = 0.0f;
+
+    s_dso_meas.vmax = ((float) raw_max + zero_err) * volts_per_code;
+    s_dso_meas.vmin = ((float) raw_min + zero_err) * volts_per_code;
+    s_dso_meas.vavg = (mean_raw + zero_err) * volts_per_code;
+    s_dso_meas.vrms = volts_per_code * sqrtf(mean_sq_cal);
+    s_dso_meas.valid = true;
+    s_dso_meas.clipped = (raw_min == 0U) || (raw_max == 255U);
+    Dso_MeasureTiming(raw, raw_min, raw_max);
 
     // 占空比：触发阈值是"显示码值"(127+trigger_offset)，按
     // 显示 = 128 + (原始 + 校正量 - 128)*zoom 反算回原始码值，再统计高电平点数
@@ -1210,57 +1501,231 @@ static void format_percentage(float value, char *buffer, size_t buffer_size) {
 }
 
 /**
- * @brief  格式化电压字符串（峰峰值专用，适配mV/V单位）
+ * @brief  格式化电压字符串（Vpp 与叠层电压参数共用；按绝对值适配 mV/V 并保留正负号）
  * @param  voltage_v: 电压值 (V)
  * @param  buffer: 输出缓冲区
  * @param  buffer_size: 缓冲区大小
  * @retval None
  */
 static void format_voltage(float voltage_v, char *buffer, size_t buffer_size) {
-    float value, rounded;
+    float magnitude = fabsf(voltage_v);
+    float signed_mv = voltage_v * 1000.0f;
+    float rounded;
 
-    // <1V：转换为mV显示
-    if (voltage_v < 1.0f) {
-        value = voltage_v * 1000.0f;
+    // 按绝对值选单位，数值保留正负号（VMIN 等参数可能为负）
+    if (magnitude < 1.0f) {
+        float value = magnitude * 1000.0f;
 
         // <10mV：保留3位小数
         if (value < 10.0f) {
-            rounded = roundf(value * 1000.0f) / 1000.0f;
+            rounded = roundf(signed_mv * 1000.0f) / 1000.0f;
             fmt_fixed_unit(buffer, buffer_size, rounded, 3, 0, 0, "mV");
             return;
         }
 
         // 10~100mV：保留2位小数，整数补零到2位
         if (value < 100.0f) {
-            rounded = roundf(value * 100.0f) / 100.0f;
+            rounded = roundf(signed_mv * 100.0f) / 100.0f;
             fmt_fixed_unit(buffer, buffer_size, rounded, 2, 5, FMT_ZERO_PAD, "mV");
             return;
         }
 
         // 100~1000mV：保留1位小数，整数补零到3位
-        rounded = roundf(value * 10.0f) / 10.0f;
-        if (rounded < 1000.0f) {
+        rounded = roundf(signed_mv * 10.0f) / 10.0f;
+        if (fabsf(rounded) < 1000.0f) {
             fmt_fixed_unit(buffer, buffer_size, rounded, 1, 5, FMT_ZERO_PAD, "mV");
             return;
         }
 
         // ≥1000mV：转换回V单位
         voltage_v = rounded / 1000.0f;
+        magnitude = fabsf(voltage_v);
     }
 
     // ≥1V：以V为单位显示
-    value = voltage_v;
-
     // 1~10V：保留3位小数
-    if (value < 10.0f) {
-        rounded = roundf(value * 1000.0f) / 1000.0f;
+    if (magnitude < 10.0f) {
+        rounded = roundf(voltage_v * 1000.0f) / 1000.0f;
         fmt_fixed_unit(buffer, buffer_size, rounded, 3, 0, 0, "V");
         return;
     }
 
     // ≥10V：保留2位小数，整数补零到2位
-    rounded = roundf(value * 100.0f) / 100.0f;
+    rounded = roundf(voltage_v * 100.0f) / 100.0f;
     fmt_fixed_unit(buffer, buffer_size, rounded, 2, 5, FMT_ZERO_PAD, "V");
+}
+
+/**
+ * @brief  格式化时间字符串（ns/us/ms/s，最多 8 个可见字符，适配 49px 数值域）
+ * @param  seconds: 时间值 (s)
+ * @param  buffer: 输出缓冲区
+ * @param  buffer_size: 输出缓冲区长度
+ * @retval None
+ */
+static void format_time(float seconds, char *buffer, size_t buffer_size) {
+    float magnitude = fabsf(seconds);
+    float scaled;
+    float rounded;
+    const char *unit;
+
+    if (magnitude < 1e-6f) {
+        scaled = seconds * 1e9f;
+        unit = "ns";
+    } else if (magnitude < 1e-3f) {
+        scaled = seconds * 1e6f;
+        unit = "us";
+    } else if (magnitude < 1.0f) {
+        scaled = seconds * 1e3f;
+        unit = "ms";
+    } else {
+        scaled = seconds;
+        unit = "s";
+    }
+
+    magnitude = fabsf(scaled);
+    if (magnitude < 10.0f) {
+        rounded = roundf(scaled * 1000.0f) / 1000.0f;
+        fmt_fixed_unit(buffer, buffer_size, rounded, 3, 0, 0, unit);
+    } else if (magnitude < 100.0f) {
+        rounded = roundf(scaled * 100.0f) / 100.0f;
+        fmt_fixed_unit(buffer, buffer_size, rounded, 2, 5, FMT_ZERO_PAD, unit);
+    } else {
+        rounded = roundf(scaled * 10.0f) / 10.0f;
+        fmt_fixed_unit(buffer, buffer_size, rounded, 1, 5, FMT_ZERO_PAD, unit);
+    }
+}
+
+/* ============================ 长按 SET 电压参数叠层 ============================ */
+/**
+ * @brief  当前允许波形绘制的行数：叠层显示时让出波形区底部 32 行（两行小字面板）
+ */
+static uint16_t Dso_WaveVisibleRows(void) {
+    return s_dso_meas_show ? (uint16_t) (DSO_MEAS_Y0 - DSO_WAVE_Y0) : DSO_WAVE_ROWS;
+}
+
+/**
+ * @brief  计算 Mono5x7 在指定字间距时的可见宽度（小数点按实际步进）
+ */
+static uint16_t Dso_Mono5x7Width(const char *text, int8_t spacing) {
+    uint16_t width = 0;
+    uint16_t count = 0;
+    uint16_t dot_width = (uint16_t) ((Mono5x7.font_width * 6U) / 10U + 1U);
+
+    while (*text) {
+        width = (uint16_t) (width + ((*text == '.') ? dot_width : Mono5x7.font_width));
+        count++;
+        text++;
+    }
+    if (spacing > 0 && count > 1U) width = (uint16_t) (width + (count - 1U) * (uint16_t) spacing);
+    return width;
+}
+
+/**
+ * @brief  格式化叠层中的一项（0-3 电压，4-7 时间）：无效显示 "--"，ADC 触轨时前面加 "~"
+ */
+static void dso_format_measure_value(unsigned idx, char *buffer, size_t buffer_size) {
+    static const uint8_t time_valid[4] = {
+        DSO_TIME_RISE_VALID, DSO_TIME_FALL_VALID,
+        DSO_TIME_POSPW_VALID, DSO_TIME_NEGPW_VALID
+    };
+    const float voltages[4] = {s_dso_meas.vmax, s_dso_meas.vmin, s_dso_meas.vavg, s_dso_meas.vrms};
+    const float times[4] = {s_dso_meas.rise_time, s_dso_meas.fall_time,
+                            s_dso_meas.pos_width, s_dso_meas.neg_width};
+    char raw[12];
+
+    if (!s_dso_meas.valid) {
+        snprintf(buffer, buffer_size, "--");
+        return;
+    }
+    if (idx < 4U) {
+        format_voltage(voltages[idx], raw, sizeof(raw));
+    } else if (idx < 8U) {
+        if ((s_dso_meas.timing_valid & time_valid[idx - 4U]) == 0U) {
+            snprintf(buffer, buffer_size, "--");
+            return;
+        }
+        format_time(times[idx - 4U], raw, sizeof(raw));
+    } else {
+        snprintf(buffer, buffer_size, "--");
+        return;
+    }
+    snprintf(buffer, buffer_size, s_dso_meas.clipped ? "~%s" : "%s", raw);
+}
+
+/**
+ * @brief  刷新八项参数的数值文字；标签和底板只由 Dso_DrawMeasurePanel 画一次
+ */
+static void Refresh_DsoMeasureOverlay(bool force) {
+    uint32_t now;
+    char text[12];
+    int8_t spacing;
+    uint16_t left;
+    uint16_t y;
+
+    if (!s_dso_meas_show) return;
+
+    now = osKernelGetTickCount();
+    if (!force && (uint32_t) (now - s_dso_meas_tick) < DSO_MEAS_REFRESH_MS) return;
+    s_dso_meas_tick = now;
+
+    for (unsigned i = 0; i < (DSO_MEAS_ROWS * DSO_MEAS_COLS); i++) {
+        dso_format_measure_value(i, text, sizeof(text));
+        if (strcmp(text, s_dso_meas_last[i]) == 0) continue;
+
+        memcpy(s_dso_meas_last[i], text, sizeof(text));
+        spacing = (Dso_Mono5x7Width(text, 1) <= DSO_MEAS_VALUE_W) ? 1 : 0;
+        left = (uint16_t) (s_dso_meas_label_x[i % DSO_MEAS_COLS] + DSO_MEAS_VALUE_X_OFF);
+        y = (uint16_t) (DSO_MEAS_TEXT_Y + (uint16_t) (i / DSO_MEAS_COLS) * DSO_MEAS_ROW_H);
+        lcd_draw_rect(left, y,
+                      (uint16_t) (left + DSO_MEAS_VALUE_W - 1U),
+                      (uint16_t) (y + 6U), DSO_MEAS_BG_COLOR, 1);
+        lcd_draw_string(left, y, text, &Mono5x7,
+                        DSO_MEAS_VALUE_COLOR, DSO_MEAS_BG_COLOR, spacing);
+    }
+}
+
+/**
+ * @brief  画叠层的不透明底板、细边框和八个英文标签，并立即刷新当前数值
+ */
+static void Dso_DrawMeasurePanel(void) {
+    lcd_draw_rect(DSO_MEAS_X0, DSO_MEAS_Y0, DSO_MEAS_X1, DSO_MEAS_Y1, DSO_MEAS_BG_COLOR, 1);
+    lcd_draw_rect(DSO_MEAS_X0, DSO_MEAS_Y0, DSO_MEAS_X1, DSO_MEAS_Y1, DSO_MEAS_BORDER_COLOR, 0);
+
+    for (unsigned i = 0; i < (DSO_MEAS_ROWS * DSO_MEAS_COLS); i++) {
+        const uint16_t x = s_dso_meas_label_x[i % DSO_MEAS_COLS];
+        const uint16_t y = (uint16_t) (DSO_MEAS_TEXT_Y + (uint16_t) (i / DSO_MEAS_COLS) * DSO_MEAS_ROW_H);
+        lcd_draw_string(x, y, s_dso_meas_labels[i], &Mono5x7,
+                        DSO_MEAS_LABEL_COLOR, DSO_MEAS_BG_COLOR, 1);
+    }
+
+    memset(s_dso_meas_last, 0, sizeof(s_dso_meas_last));
+    Refresh_DsoMeasureOverlay(true);
+}
+
+/**
+ * @brief  设置（时基/档位/耦合）变化后作废旧帧读数，暂停时也能立即显示 "--"
+ */
+static void Dso_InvalidateMeasurements(void) {
+    s_dso_meas.valid = false;
+    s_dso_meas.clipped = false;
+    s_dso_meas.timing_valid = 0U;
+    Refresh_DsoMeasureOverlay(true);
+}
+
+/**
+ * @brief  长按 SET 切换叠层：显示时裁掉底部波形并画面板，关闭时恢复完整波形。
+ * @note   用最近一帧显示缓冲立即重画，所以暂停时也能马上看到开关效果。
+ */
+static void Dso_ToggleMeasureOverlay(void) {
+    s_dso_meas_show = !s_dso_meas_show;
+
+    if (s_dso_meas_show) {
+        Refresh_DSO_Waveform(DSO_SAMPLE_SHOW_BUFFER, offset_h, offset_w);
+        Dso_DrawMeasurePanel();
+    } else {
+        memset(s_dso_meas_last, 0, sizeof(s_dso_meas_last));
+        Refresh_DSO_Waveform(DSO_SAMPLE_SHOW_BUFFER, offset_h, offset_w);
+    }
 }
 
 /* ============================ 三重交替采样（ADC1+ADC2+ADC3） ============================ */
@@ -1524,6 +1989,11 @@ void Resume_DsoCoreTask(void) {
     Bias_triangle       = 0;
     dso_current_setting = Setting_TimeBase;
     dso_past_setting    = -1;   // 无效选中状态
+    // 电压参数叠层：每次进入示波器默认关闭，旧读数作废
+    s_dso_meas_show = false;
+    memset(&s_dso_meas, 0, sizeof(s_dso_meas));
+    memset(s_dso_meas_last, 0, sizeof(s_dso_meas_last));
+    s_dso_meas_tick = 0;
 
     /* ========================== 初始化流程 ========================== */
     Calculat_ZoomFactors();                 // 计算缩放因子（依赖已重置的 TimeBase、V_div）
@@ -1590,6 +2060,12 @@ static void dso_main_page_handler(KeyEventMsg_t msg) {
         else {
             lcd_draw_string(135,0,"STOP",&JetBrainsMono14x18,0xf000,0x1082,-2);
         }
+    }
+    // 长按 set 键：开关波形区底部的电压参数叠层，不影响短按的暂停/继续
+    else if (msg.key == KEY_SET && msg.event == KEY_EVENT_LONG_PRESS) {
+        Dso_ToggleMeasureOverlay();
+        StartBeezer(0);
+        return;
     }
     // 如果mode键单击，在“左右平移”“上下平移”“触发调节”之间切换
     else if (msg.key == KEY_MODE && msg.event == KEY_EVENT_CLICK) {
@@ -1706,10 +2182,12 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
             case Setting_TimeBase:
                 TimeBase = (TimeBase < time_100ms) ? (TimeBase + 1) : TimeBase;     // 增加时基
                 TimeBase_Set(TimeBase);
+                Dso_InvalidateMeasurements();
                 break;
             case Setting_VoltageDiv:
                 V_div = (V_div < div_2v) ? (V_div + 1) : V_div;
                 Div_Set(V_div);
+                Dso_InvalidateMeasurements();
                 break;
             case Setting_TriggerEdge:
                 EdgeType = EDGE_RISING;
@@ -1722,6 +2200,7 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
             case Setting_CoupleMode:
                 CoupleType = Couple_DC;                 // 上键选直流（原来上下键都是取反，动作重复）
                 OSC_Couple_Ctrl(CoupleType);
+                Dso_InvalidateMeasurements();
                 break;
         }
     }
@@ -1731,10 +2210,12 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
             case Setting_TimeBase:
                 TimeBase = (TimeBase > time_1us) ? (TimeBase - 1) : TimeBase;     // 递减时基（最小到 1us）
                 TimeBase_Set(TimeBase);
+                Dso_InvalidateMeasurements();
                 break;
             case Setting_VoltageDiv:
                 V_div = (V_div > div_10mv) ? (V_div - 1) : V_div;
                 Div_Set(V_div);
+                Dso_InvalidateMeasurements();
                 break;
             case Setting_TriggerEdge:
                 EdgeType = EDGE_FALLING;
@@ -1747,8 +2228,15 @@ static void dso_setting_page_handler(KeyEventMsg_t msg) {
             case Setting_CoupleMode:
                 CoupleType = Couple_AC;                 // 下键选交流
                 OSC_Couple_Ctrl(CoupleType);
+                Dso_InvalidateMeasurements();
                 break;
         }
+    }
+    // 长按 set 键：设置页也使用同一套叠层开关
+    else if (msg.key == KEY_SET && msg.event == KEY_EVENT_LONG_PRESS) {
+        Dso_ToggleMeasureOverlay();
+        StartBeezer(0);
+        return;
     }
     // set键单击，暂停/继续采集波形
     else if (msg.key == KEY_SET && msg.event == KEY_EVENT_CLICK) {

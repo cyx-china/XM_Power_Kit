@@ -15,7 +15,7 @@
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
 | `time_base[timebase_num]` | `const TimeBase_t[16]` | `DsoSources.c:19`（extern 于 `DsoCoreTask.h:64`） | 时基表，下标 = `TimeBase_e`。只读 |
-| `div_base[div_num]` | `DivBase_t[8]`，**非 const** | `DsoSources.c:39`（extern 于 `DsoCoreTask.h:92`） | 垂直档位表。唯一被运行期改写的是 `zoom_factor` 字段（`Calculat_ZoomFactors`，`DsoCoreTask.c:752`） |
+| `div_base[div_num]` | `DivBase_t[8]`，**非 const** | `DsoSources.c:39`（extern 于 `DsoCoreTask.h:92`） | 垂直档位表。唯一被运行期改写的是 `zoom_factor` 字段（`Calculat_ZoomFactors`，`DsoCoreTask.c:956`） |
 | `TriggerMode_Msg[2]` | `const char *const [2]` | `DsoSources.c:50`（extern 于 `DsoCoreTask.h:104`） | 自动 / 单次，按 `TriggerMode` 索引 |
 | `CoupleType_Msg[2]` | `const char *const [2]` | `DsoSources.c:54`（extern 于 `DsoCoreTask.h:105`） | DC / AC，按 `CoupleType` 索引 |
 | `grid_data[201][38]` | `const uint8_t` | `DsoSources.c:60`（extern 于 `DsoCoreTask.h:24`） | 网格位图，**7839 B ROM**；每行 38 字节、每字节 8 个水平像素（bit7 最左），有效 301 列，末字节只用高 5 位 |
@@ -50,7 +50,7 @@
 - 慢档（50us 及以下）：令 `rate = 2881 / (24 × TimeBase)` 且 `stretch = 1`，一个原始点就是一个点；
 - 快档（1us~20us）：触发率有硬件上限，`rate` 停在 3.2MSa/s，用 `stretch` 把窗口撑开。
 
-**stretch 的含义**（`DsoCoreTask.c:898-937`）：每个**显示点**对应 `1/stretch` 个原始点；`stretch > 1.1` 时走 Catmull-Rom 重采样，并在一组 ±0.9 样本内取 5 个插值点的最大值。
+**stretch 的含义**（`DsoCoreTask.c:1086-1142`）：每个**显示点**对应 `1/stretch` 个原始点；`stretch > 1.1` 时走 Catmull-Rom 重采样，并在一组 ±0.9 样本内取 5 个插值点的最大值。
 校验：3200000 / 37.5130 ≈ 85303，即每个显示点只推进 1/37.513 ≈ 0.0267 个原始点（2881 个显示点只覆盖约 77 个真实样本）。所以 1us 档一屏展示的是约 8.33µs 的真实数据被 Catmull-Rom 拉宽到 24µs 的网格上——**时间轴由显示窗口而非采样率决定**。
 
 ### DivBase_t 结构与 8 档取值（`DsoSources.c:39-48`）
@@ -69,7 +69,7 @@
 | 2v | 2.0 | `Attenuation_5` | `Magnify_1` | 0.20625 | 1 |
 
 `zoom_factor` 在 `Resume_DsoCoreTask` 里被改写成 `target_gain / (gain × atten)`：
-`atten` = 1（`Attenuation_1`）或 `1/UserParam.OSC_Factor`（`Attenuation_5`，默认 5.0 → 0.2），`gain` = `OSC_AMP_X*`（`DsoCoreTask.c:752-770`）。
+`atten` = 1（`Attenuation_1`）或 `1/UserParam.OSC_Factor`（`Attenuation_5`，默认 5.0 → 0.2），`gain` = `OSC_AMP_X*`（`DsoCoreTask.c:940-958`）。
 用默认标定算出来：10mv → **1.25**、500mv → **1.0**、2v → **1.0**，其余介于其间。
 
 ## 三、函数表
@@ -78,12 +78,12 @@
 
 | 符号 | 位置 | 作用 |
 |---|---|---|
-| `const TimeBase_t time_base[timebase_num]` | `DsoSources.c:19` | 16 档时基参数。消费点：`TimeBase_Set` 取 PSC/ARR（`DsoCoreTask.c:792-797`）、`Resume_DsoCoreTask` 同上（`DsoCoreTask.c:1384-1387`）、`Dso_RestartAcquisition` 取 `refresh_time/2`（`DsoCoreTask.c:302`）、`ApplyStretchToBuffer` 取 `stretch`（`DsoCoreTask.c:902`）、`Calculate_WaveParas` 取 `sample_rate`（`DsoCoreTask.c:1031`）、顶栏文字取 `TimeBase_msg` |
-| `DivBase_t div_base[div_num]` | `DsoSources.c:39` | 8 档垂直参数。消费点：`Div_Set` 取 `attenuation`/`magnify` 驱动 PC1 与 PC13-15（`DsoCoreTask.c:778-779`）、`Calculat_ZoomFactors` 改写 `zoom_factor`、`ApplyStretchToBuffer` 缩放电平（`DsoCoreTask.c:950`）、`Calculate_WaveParas` 用 `zoom_factor`+`div_value` 换算 Vpp（`DsoCoreTask.c:1016-1018`） |
-| `const char *const TriggerMode_Msg[2]` | `DsoSources.c:50` | 顶栏与设置页的触发模式文字（`DsoCoreTask.c:463`、`DsoCoreTask.c:1615`） |
-| `const char *const CoupleType_Msg[2]` | `DsoSources.c:54` | 顶栏与设置页的耦合文字（`DsoCoreTask.c:464`、`DsoCoreTask.c:1618`） |
-| `const uint8_t grid_data[201][38]` | `DsoSources.c:60` | 201 行 × 301 列网格位图，`Refresh_DSO_Waveform` 逐列解包成 `GRID_COLOR`/`BG_COLOR` 背景（`DsoCoreTask.c:504-514`）。1px 外框（行 0 与行 200）、每 25 行一条水平格线、每 25 列一条竖直虚线（字节图案 `0x84,0x21,0x08,…`） |
-| `const uint8_t y_lookup[256]` | `DsoSources.c:1270` | 8 位采样码 → 屏幕行号：`y_lookup[0]=200`（底）、`y_lookup[255]=0`（顶）、`y_lookup[128]=128`。`Refresh_DSO_Waveform` 每次取 Y（`DsoCoreTask.c:520`、`DsoCoreTask.c:579`） |
+| `const TimeBase_t time_base[timebase_num]` | `DsoSources.c:19` | 16 档时基参数。消费点：`TimeBase_Set` 取 PSC/ARR（`DsoCoreTask.c:980-985`）、`Resume_DsoCoreTask` 同上（`DsoCoreTask.c:2016-2019`）、`Dso_RestartAcquisition` 取 `refresh_time/2`（`DsoCoreTask.c:374`）、`ApplyStretchToBuffer` 取 `stretch`（`DsoCoreTask.c:1090`）、`Calculate_WaveParas` 取 `sample_rate`（`DsoCoreTask.c:1444`）、顶栏文字取 `TimeBase_msg` |
+| `DivBase_t div_base[div_num]` | `DsoSources.c:39` | 8 档垂直参数。消费点：`Div_Set` 取 `attenuation`/`magnify` 驱动 PC1 与 PC13-15（`DsoCoreTask.c:966-967`）、`Calculat_ZoomFactors` 改写 `zoom_factor`、`ApplyStretchToBuffer` 缩放电平（`DsoCoreTask.c:1138`）、`Calculate_WaveParas` 用 `zoom_factor`+`div_value` 换算 Vpp（`DsoCoreTask.c:1411-1415`） |
+| `const char *const TriggerMode_Msg[2]` | `DsoSources.c:50` | 顶栏与设置页的触发模式文字（`DsoCoreTask.c:630`、`DsoCoreTask.c:2281`） |
+| `const char *const CoupleType_Msg[2]` | `DsoSources.c:54` | 顶栏与设置页的耦合文字（`DsoCoreTask.c:631`、`DsoCoreTask.c:2284`） |
+| `const uint8_t grid_data[201][38]` | `DsoSources.c:60` | 201 行 × 301 列网格位图，`Refresh_DSO_Waveform` 逐列解包成 `GRID_COLOR`/`BG_COLOR` 背景（`DsoCoreTask.c:670-683`）；长按 SET 叠层显示时只解包上方 169 行（底部 32 行让给两行参数面板）。1px 外框（行 0 与行 200）、每 25 行一条水平格线、每 25 列一条竖直虚线（字节图案 `0x84,0x21,0x08,…`） |
+| `const uint8_t y_lookup[256]` | `DsoSources.c:1270` | 8 位采样码 → 屏幕行号：`y_lookup[0]=200`（底）、`y_lookup[255]=0`（顶）、`y_lookup[128]=128`。`Refresh_DSO_Waveform` 每次取 Y（`DsoCoreTask.c:689`、`DsoCoreTask.c:751`） |
 
 ## 四、依赖关系
 
@@ -99,26 +99,26 @@
 - **`sample_rate` 必须等于 `4 × 144MHz / ((psc+1)(arr+1))`**（`DsoSources.c:5`）。TIM8 时钟 = APB2 定时器时钟 144MHz（SYSCLK 168MHz、APB2 分频 2、定时器 ×2）。任一行改 PSC/ARR 而忘了同步 `sample_rate`，频率读数就按比例偏。
   - 校验：50us 档 144M/240 = 600kHz × 4 = 2.4MSa/s；100ms 档 144M/8/60000 = 300Hz × 4 = 1200，均与表中一致。
 - **慢档必须满足 `sample_rate ≈ 2881 / (24 × 时基)` 且 `stretch = 1`**（`DsoSources.c:8-9`）；快档必须 `sample_rate = 3200000` 并给出对应 `stretch`。混用会让一屏时间轴与网格（10 格 × 时基）对不上。
-- **`stretch <= 1.1` 走 memcpy 分支**（`DsoCoreTask.c:905`），所以 `1.0000` 的 11 个档**完全不做插值**，只有 5 个快档真正跑 Catmull-Rom。
-- **TIM11 的 `refresh_time` 是 UI 刷新周期**，也是自动触发的最长等待：50ms 档就是"每 50ms 至少刷一帧"。`Dso_RestartAcquisition(true)` 会 `osDelay(refresh_time/2)`（`DsoCoreTask.c:302`），**100ms 档单帧至少要先等 1250ms 才开始触发**。同时主循环的静默看门狗阈值是 50 圈 ≈ 500ms（`DsoCoreTask.c:392`），刷新周期总长必须在它之下或配合调整，否则会被误判成采集停摆并反复重配 ADC。
+- **`stretch <= 1.1` 走 memcpy 分支**（`DsoCoreTask.c:1093`），所以 `1.0000` 的 11 个档**完全不做插值**，只有 5 个快档真正跑 Catmull-Rom。
+- **TIM11 的 `refresh_time` 是 UI 刷新周期**，也是自动触发的最长等待：50ms 档就是"每 50ms 至少刷一帧"。`Dso_RestartAcquisition(true)` 会 `osDelay(refresh_time/2)`（`DsoCoreTask.c:374`），**100ms 档单帧至少要先等 1250ms 才开始触发**。同时主循环的静默看门狗阈值是 50 圈 ≈ 500ms（`DsoCoreTask.c:466`），刷新周期总长必须在它之下或配合调整，否则会被误判成采集停摆并反复重配 ADC。
 - **PSC 与 ARR 都是 16 位**：100ms 档 PSC = 5624、50ms 档 2749、20ms 档 1124 就是为让 ARR 装得下而设的；想加更慢的档只能靠加 PSC。
 - **枚举顺序 = 数组下标**：`time_base[i].time_base` 必须等于 `i`（`DsoSources.c:20-35` 第一列），改顺序会静默错档。
 
 ### 5.2 电压档位表
 
-- **`div_base[]` 不能加 `const`**：`Calculat_ZoomFactors` 要写 `zoom_factor`（`DsoCoreTask.c:768`）。
-- **`zoom_factor` 的初值 1 只是占位**，真正的值来自 `target_gain / (gain × atten)`；改 `target_gain` 会同时改变显示幅度与 Vpp 读数（Vpp 公式里有它，`DsoCoreTask.c:1018`）。
-- **`magnify` 只能用 `Magnify_1`~`Magnify_32`**：`Calculat_ZoomFactors` 的 `switch` 只覆盖到 32，`Magnify_64`/`Magnify_128` 会落到 `default: gain = 1.0f`（`DsoCoreTask.c:765`），而硬件 `OSC_Magnify_Ctrl` 本身支持到 `Magnify_128`（`SwitchManager.h:52`）——**换更高倍率前必须先补 switch**。
-- **`Attenuation_5` 的衰减比来自标定值 `UserParam.OSC_Factor`（默认 5.0）**，不是硬编码 5（`DsoCoreTask.c:755`）；量程换算依赖标定，标定跑过之后要重新进一次示波器才能生效。
-- **`div_value × 8` = 一屏满量程电压**（`DsoCoreTask.c:1018`）：一屏固定 8 格，改网格格数必须同步改这个 8。
+- **`div_base[]` 不能加 `const`**：`Calculat_ZoomFactors` 要写 `zoom_factor`（`DsoCoreTask.c:956`）。
+- **`zoom_factor` 的初值 1 只是占位**，真正的值来自 `target_gain / (gain × atten)`；改 `target_gain` 会同时改变显示幅度与 Vpp 读数（Vpp 公式里有它，`DsoCoreTask.c:1415`）。
+- **`magnify` 只能用 `Magnify_1`~`Magnify_32`**：`Calculat_ZoomFactors` 的 `switch` 只覆盖到 32，`Magnify_64`/`Magnify_128` 会落到 `default: gain = 1.0f`（`DsoCoreTask.c:953`），而硬件 `OSC_Magnify_Ctrl` 本身支持到 `Magnify_128`（`SwitchManager.h:52`）——**换更高倍率前必须先补 switch**。
+- **`Attenuation_5` 的衰减比来自标定值 `UserParam.OSC_Factor`（默认 5.0）**，不是硬编码 5（`DsoCoreTask.c:943`）；量程换算依赖标定，标定跑过之后要重新进一次示波器才能生效。
+- **`div_value × 8` = 一屏满量程电压**（`DsoCoreTask.c:1415`）：一屏固定 8 格，改网格格数必须同步改这个 8。
 
 ### 5.3 网格与 Y 表
 
 - **`grid_data` 是 `uint8_t[201][38]`**，下标顺序是 `[行][字节列]`，**不是 `[行][像素]`**。1 字节含 8 个像素，bit7 在最左（`DsoSources.c:58-59`）。
-- **301 列 = 37 字节 × 8 + 5**：`Refresh_DSO_Waveform` 先按 37 个满列块（201×8 像素）画，再单独处理最后 5 像素（201×5）（`DsoCoreTask.c:501-560`、`DsoCoreTask.c:562-614`）。**改 `[38]` 或 `[201]` 必须同步改这两段里硬编码的 37/5/201/1608/1005**。
+- **301 列 = 37 字节 × 8 + 5**：叠层关闭 `rows=201` 时，`Refresh_DSO_Waveform` 先按 37 个满列块（201×8 像素）画，再单独处理最后 5 像素（201×5）；叠层显示（两行面板）`rows=169` 时改用 169×8 / 169×5（`DsoCoreTask.c:669-732`、`DsoCoreTask.c:734-790`）。**改 `[38]` 或 `[201]` 必须同步改这两段里硬编码的 37/5/201/1608/1005 与叠层常量 169**。
 - **`grid_data` 占 7839 B ROM**，是示波器最大的常量表；不要做 RAM 副本（128KB SRAM 撑不起）。
-- **`y_lookup` 必须是"递减 + 值域 0~200"**：`Refresh_DSO_Waveform` 之后还会 `CLAMP(raw_y − v_offset, 0, 200)`（`DsoCoreTask.c:521`）。它只覆盖 0~255，**若以后把显示缓冲改成 12 位，这张表要一起扩**。
-- **`y_lookup[128] = 128`** 与"触发电平 0 对应显示码 127、屏幕中线"的约定一致（`DsoCoreTask.c:699`）；改映射会让触发电平与显示对不上。
+- **`y_lookup` 必须是"递减 + 值域 0~200"**：`Refresh_DSO_Waveform` 之后还会 `CLAMP(raw_y − v_offset, 0, 200)`（`DsoCoreTask.c:690、DsoCoreTask.c:752`）。它只覆盖 0~255，**若以后把显示缓冲改成 12 位，这张表要一起扩**。
+- **`y_lookup[128] = 128`** 与"触发电平 0 对应显示码 127、屏幕中线"的约定一致（`DsoCoreTask.c:881`）；改映射会让触发电平与显示对不上。
 
 ### 5.4 内存
 

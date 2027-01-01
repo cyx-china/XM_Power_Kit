@@ -1,6 +1,6 @@
 # font（fonts/font.c / font.h / fonts/ui_fonts.c / ui_fonts.h）
 
-> 组件文档 | 代码行数：898 | 最后核对：`bd51f29`
+> 组件文档 | 代码行数：914 | 最后核对：2027-01-01（工作区，基线 06a2962）
 
 ## 一、总作用
 
@@ -38,8 +38,8 @@
 | `MapleMono9x12` | `font.c:626` | 9x12 | 17 | `0:/font/MapleMono9x12.bin` | 小号 ASCII |
 | `yahei24x24` | `font.c:645` | 24x24 | 7 | `0:/font/yahei24x24.bin` | 少量汉字（标题） |
 | `NotoMono10x14` | `font.c:673` | 10x14 | 16 | `0:/font/NotoMono10x14.bin` | 16 个字符 |
-| `Mono5x7` | `font.c:701` | 5x7 | 16 | `0:/font/Mono5x7.bin` | 极小 ASCII |
-| `pd_text` | `font.c:746` | 16x16 | 134 | `0:/font/pd_text.bin` | PD APP 专用：ASCII + 界面汉字（`PdTask.c:65`） |
+| `Mono5x7` | `font.c:717` | 5x7 | 32 | `0:/font/Mono5x7.bin` | `0123456789.VAWmk` + 追加 `MXINGRS-~` + `TFP+sun`；DPS 曲线当前值小标签、DSO 叠层（VMAX/VMIN/VAVG/VRMS/TR/TF/+PW/-PW，时间单位 ns/us/ms/s） |
+| `pd_text` | `font.c:762` | 16x16 | 134 | `0:/font/pd_text.bin` | PD APP 专用：ASCII + 界面汉字（`PdTask.c:65`） |
 | `ui_text` | `ui_fonts.c:55` | 16x20 | 200 | `0:/font/ui_text.bin` | GUI 正文：ASCII 0x20~0x7E + `‰↑、万于交京件介传余使保信入全关准出分剩动参取号含启器回图在地块堆备复失存定容小屏左已幕度开恒息感扌执换数断时显校比波流消温源满现用电百确示系统编置群岛翻自色蜂行表认设译败转输还进速部量铃长闭音风默？` |
 | `ui_title` | `ui_fonts.c:62` | 16x28 | 11 | `0:/font/ui_title.bin` | 标题 "XM Power Kit" 用到的 11 个字符 |
 | `ui_mono` | `ui_fonts.c:90` | 9x16 | 95 | `0:/font/ui_mono.bin` | 版本号/网址/QQ 等 ASCII |
@@ -58,6 +58,7 @@
 - **每个 `FontInfo.path` 都必须是编译期常量字符串**：`graphics.c:98` 的文件缓存只存指针；同时 **每个字库文件都会单独占一个常驻文件槽**（10 槽），一屏同时用超过 10 种字库+图片会把字库反复换出，性能骤降。
 - **文件路径前缀是 `0:/font/`**：`font.h:6/13` 的注释写的是 `0:/fonts/`，**以 `font.c`/`ui_fonts.c` 里的实际字符串为准**；资源源文件在 `图片与字体/font/`。
 - **字模文件必须按序号严格排列**：读取偏移是 `index * width * height`（`graphics.c:807`），`.bin` 中第 i 个字模必须对应查找表第 i 项；`图片与字体/font/*.txt` 是同目录的字符序列说明（如 `DIN_Medium32x48.txt` 内容 `1234567890.+-OL`，与 `font.c:501` 的 15 项一致）。
+- **`Mono5x7` 追加字形必须同时更新外部 Flash 字模**：原 16 项的顺序和索引 0..15 不变；追加 `M/X/I/N/G/R/S/-/~`（索引 16..24，DSO 电压标签/负号/触轨）与 `T/F/P/+/s/u/n`（索引 25..31，时间标签/符号与 ns/us/ms/s 单位），后 `font_num=32`，`font.c:682-723`（`font_num` 在 `font.c:720`）；`图片与字体/font/Mono5x7.bin` 为 1120 B（32×35 B，旧版 875 B）。只刷应用固件而不更新设备 `0:/font/Mono5x7.bin` 时，新字形（标签字母/符号、时间单位、负号、`~`）的 `gfx_glyph_get` 会因读取不足而返回 NULL，文字缺字但不影响旧 16 项。生成器 `图片与字体/字体/Mono5x7_gen.py` 会同时写 `图片与字体/font/` 与 `图片与字体/字体/bin/`。
 - **小数点特殊处理**：`.` 只画左 `width*6/10+1` 列（`graphics.c:735`），字库里的 `.` 字模应当靠左绘制。
 - **`pd_text` 与 `yahei16x16` 都是 16x16 但字符集不同**，混用会导致部分汉字画不出来（未收录字符只留白不报错，见 `graphics.c:879-880`）。
 

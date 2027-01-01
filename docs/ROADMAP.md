@@ -27,8 +27,9 @@
 ## 1. P0：安全 / 数据 / 确定性故障（20 项）
 
 ### P0-01 ADC 时钟使能顺序错误（DPS / DMM / DSO 三处）
-- 位置：DpsCoreTask.c:1414-1451（DPS_ADC_Init）、DmmCoreTask.c:875-918（DMM_ADC_Init）、DsoCoreTask.c:1210-1236（DSO_ADC_Init）。
+- 位置：DpsCoreTask.c:1414-1451（DPS_ADC_Init）、DmmCoreTask.c:875-918（DMM_ADC_Init）、DsoCoreTask.c:1829-1895（DSO_ADC_Init）。
 - 问题：三处都在 HAL_ADC_Init / HAL_ADC_ConfigChannel 之后才 __HAL_RCC_ADC1_CLK_ENABLE()；三个 DeInit 又都关 ADC1 时钟。首次启动靠 CubeMX 已开时钟能工作，第二次进入 APP 时时钟已关，ADC 配置可能全部丢失。DSO 还先 dso_adc_config(&hadc1) 再开 ADC1 时钟，ADC2/3 同样先 config 后开时钟。
+- 状态：DSO 部分已修复——每次 `DSO_ADC_Init` 开头先打开 ADC1/2/3 时钟再配置（`DsoCoreTask.c:1838-1847`），`DSO_ADC_DeInit` 已移除手动关 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1902-1920`）；DPS/DMM 未核对。
 - 建议：把 RCC 使能移到 HAL_ADC_Init 之前；DeInit 只在确认无其它使用者时关时钟，或干脆不在 APP 里关 ADC 时钟。三处统一成一个 hal_adc_clock_enable() 辅助函数。
 - 验收：DPS/DSO/DMM 各进入-退出-再进入 3 次，每次检查 ADC->CR1/CR2、SQR、SMPR 寄存器与首次一致；示波器看采样率与噪声底不变。
 - 风险：改动小，但必须上板；这是本次调研置信度最高的系统级缺陷。
@@ -59,7 +60,7 @@
 - 验收：人为挂起 DpsCoreTask / 制造 HardFault，2s 内复位并记录复位原因；正常老化 24h 不复位。
 
 ### P0-06 Error_Handler 只闪灯不死机复位
-- 位置：Core/Src/main.c Error_Handler；调用点 DpsCoreTask.c:1430/1439/1447/1470、DmmCoreTask.c:889/898/906/914/937、DsoCoreTask.c:1189/1196/1228/1262。
+- 位置：Core/Src/main.c Error_Handler；调用点 DpsCoreTask.c:1430/1439/1447/1470、DmmCoreTask.c:889/898/906/914/937、DsoCoreTask.c:1776/1760/1832/1865。
 - 问题：初始化失败后 toggle PC0 + HAL_Delay 死循环，设备挂着但不复位、不提示、不降级；看门狗若启用还会被死循环绕过（没有喂狗则会复位，但当前没有狗）。
 - 建议：Error_Handler 记录错误码到后备寄存器/Flash 日志，点亮红灯，延时后 NVIC_SystemReset()；可选进入安全模式（只开 USB/串口维护）。
 - 验收：逐个注入 ADC/I2C/Flash 初始化失败，设备均能在 3s 内复位并在下次启动报告上次错误码。
@@ -112,11 +113,11 @@
 - 建议：计算前判断分母绝对值 < 1e-9 则标记“开路/超量程”；所有显示入口统一 isfinite 检查；二极管短路判定加迟滞。
 - 验收：开路、短路、0V、满量程四种输入，显示“OL/短路/0.000V”而不是 inf/NaN。
 
-### P0-15 DSO 软件触发微调越界 1 字节
-- 位置：DsoCoreTask.c:695-710 Software_Trigger_FineTune，循环允许 i 到 599 且访问 buffer[i+1]。
-- 问题：i=599 时读 buffer[600]，越界 1 字节；当前 center=300、search_range=125 上限 425 不触发，属隐患，改参数即爆。
-- 建议：循环上限改为 DSO_SAMPLE_SHOW_BUFFER-2，或访问前 clamp；加 assert。
-- 验收：把 search_range 临时调到 300，跑 1 万次触发无越界（可开 MPU/边界检查）。
+### P0-15 DSO 软件触发微调越界 1 字节（已修复）
+- 位置：DsoCoreTask.c:873-933 Software_Trigger_FineTune，当前签名显式接收 `len`，循环上下界按 `[1, len-2]` 钳制（`DsoCoreTask.c:886-891`）。
+- 原问题：旧实现把 i 上界写死到 599 并访问 buffer[i+1]，i=599 时越界 1 字节；当时 center=300、search_range=125 上限 425 而不触发。
+- 修复：由 P0-15 改为按 `len` 推导上界并钳制（`DsoCoreTask.c:886-891`、`DsoCoreTask.c:897-898`）。
+- 验收建议保留：临时调大 search_range 做边界回归，确认不会越过 `len-2`。
 
 ### P0-16 AWG 波形库负向钳位是死代码
 - 位置：wave_generator.c:221/238/276/293/309/330/351/375/399/450/474/495，dac1_buffer[i] < 0 对 uint16_t 恒假；Square 的 low_level 同样。
@@ -193,14 +194,14 @@
 
 ### 2.3 DSO
 
-- P1-34 Current_Original_Offset（DsoCoreTask.c:880）按 V_div 手写映射 OSC_Original_*，未用 div_base[].magnify。建议表驱动，改档位自动生效。
+- P1-34 Current_Original_Offset（DsoCoreTask.c:1068）按 V_div 手写映射 OSC_Original_*，未用 div_base[].magnify。建议表驱动，改档位自动生效。
 - P1-35 ISR 与任务共享 software_offset/Is_conv_finish 等仅 volatile，无临界区。建议用短临界区或双缓冲/原子索引。
 - P1-36 time_base 1/2/5/10/20us 五档 sample_rate 都是 3200000，仅 stretch 不同；FFT 分辨率固定 3125Hz。建议文档写清“显示拉伸≠真实采样率”，或实现真实变速采样。
 - P1-37 DSO_Calibrate.c:272 voltage_div5 可能为 0（5 倍衰减读数 1.65V），除法 inf 直接写 OSC_Factor，无 cal_clamp_f。建议分母保护 + 系数范围校验。
 - P1-38 DSO_Calibrate X64 用 0.12V，ADC 约 0.013V/LSB，单点误差大。建议提高激励或做多点拟合。
 - P1-39 DSO 原点校准后不恢复 DDS 信号源状态。建议校准结束统一恢复输出/档位。
-- P1-40 顶栏清栏矩形与字体宽度硬编码（DsoCoreTask.c:630-641）。建议用字体度量函数计算。
-- P1-41 DSO_ADC_DeInit 关 ADC1/2/3 时钟（DsoCoreTask.c:1287-1289），与 P0-01 一并修；退出 APP 再进入必须重新全量配置。
+- P1-40 顶栏清栏矩形与字体宽度硬编码（DsoCoreTask.c:805-816）。建议用字体度量函数计算。
+- P1-41 ~~DSO_ADC_DeInit 关 ADC1/2/3 时钟~~（已修复）：`DSO_ADC_DeInit` 已移除手动关闭 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1902-1920`）；退出 APP 再进入仍需重新全量配置并实机验收。
 - P1-42 grid_data[201][38] 7638B 常量可运行时画网格/压缩（见 P2-01），先确认网格样式是否需逐点查表。
 
 ### 2.4 DMM
@@ -301,7 +302,7 @@
 ### 3.3 代码结构 / 可维护性
 
 - P2-21 DpsCoreTask.c 约 1500 行，混合 UI/控制/保护/校准；建议拆 dps_ui.c / dps_control.c / dps_protect.c。
-- P2-22 DsoCoreTask.c 约 1300 行；建议拆 dso_ui.c / dso_acquire.c / dso_trigger.c / dso_measure.c。
+- P2-22 DsoCoreTask.c 约 2300 行（两行参数叠层后为 2309 行）；建议拆 dso_ui.c / dso_acquire.c / dso_trigger.c / dso_measure.c。
 - P2-23 DmmCoreTask.c 约 1000 行；建议拆 dmm_measure.c / dmm_ui.c / dmm_autorange.c。
 - P2-24 gui_settings.c 31 个函数；建议按设置页拆文件，统一 slider/row 构造器。
 - P2-25 颜色/坐标/字体重复定义；建议 gui_theme.h + 组件样式表。
@@ -324,7 +325,7 @@
 - P2-39 应用只开 -Wall；建议加 -Wextra -Wshadow -Wformat=2 -Wundef，先清零 210 条告警。
 - P2-40 12 条 wave_generator “comparison always false” 是真实 bug 信号；建议修 P0-16 后把该文件加入 -Werror。
 - P2-41 PID.c:213 “comparison always true” 是逻辑 bug；建议修 P1-19 后加回归测试。
-- P2-42 变量遮蔽 4 处（DPS_Calibrate.c:749、DsoCoreTask.c:821、SerialCoreTask.c:43/44/62、DmmCoreTask.c:568）；建议全部改名。
+- P2-42 变量遮蔽 4 处（DPS_Calibrate.c:749、DsoCoreTask.c:1009、SerialCoreTask.c:43/44/62、DmmCoreTask.c:568）；建议全部改名。
 - P2-43 unused parameter 多处；建议用 (void)param 或删参数，保持 -Wextra 干净。
 - P2-44 建议引入 clang-tidy/cppcheck（重点 bugprone-*、cert-*），先跑报告不阻断。
 - P2-45 建议协议 fuzz（SerialProto_Feed / boot_proto），覆盖长度、CRC、分片、超长。

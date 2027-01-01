@@ -7,7 +7,7 @@
 它把 [DsoCoreTask](../Task/DsoCoreTask.md) 每帧排好序的 2881 点 8 位原始采样截取中部 1024 点，加汉宁窗后做基 2 复数 FFT，
 找出能量最大的交流频点并用三点抛物线插值做小数校正，返回"主频率（Hz）"——示波器底部栏的频率读数就是它。
 旋转因子表是**编译期生成的常量表**（`gen_twiddle.py` 产出），运行时不再调用 `cosf/sinf`。
-唯一调用方是 `Calculate_WaveParas`（`DsoCoreTask.c:1031`），在任务上下文串行执行，不进中断。
+唯一调用方是 `Calculate_WaveParas`（`DsoCoreTask.c:1444`），在任务上下文串行执行，不进中断。
 
 ## 二、对外接口
 
@@ -62,7 +62,7 @@
 ## 四、依赖关系
 
 - 依赖：`UserDefineManage`（只取 `UserParam.OSC_Original` 去直流，`fft.c:172`）、`fft_twiddle.h`、`math.h`（`sqrtf`/`fabsf`/`cosf`/`M_PI`）、`string.h`（`memset`）
-- 被依赖：[DsoCoreTask](../Task/DsoCoreTask.md) 的 `Calculate_WaveParas`（`DsoCoreTask.c:1031`），结果写 `Wave_Freq`（KHz）
+- 被依赖：[DsoCoreTask](../Task/DsoCoreTask.md) 的 `Calculate_WaveParas`（`DsoCoreTask.c:1444`），结果写 `Wave_Freq`（KHz）
 - 生成工具：`FFT/gen_twiddle.py`（不在编译列表里，只在改 `FFT_N` 时手工跑一次）
 
 ## 五、约束与陷阱
@@ -71,7 +71,7 @@
 
 - **只能传 `SortRawSamplesToBuffer` 的直接输出 `raw_sorted_buf`（2881 点 8 位原始码）**：`fft.h:14` 明确禁止传经过峰值抽取、缩放、插值的显示数据（如 `DSO_SAMPLE_SHOW_BUFFER`）——那是被钳到 0~255 的 601 点抽取结果，FFT 无意义。
 - **函数读 `raw_sorted_buf[928]` 到 `[1951]`，不检查入参长度**：传入短于 1952 点的缓冲会越界读。
-- **必须在 `Refresh_DSO_Waveform` 之前调用**：`raw_sorted_buf` 与 `grid_buffer` 是同址 union，刷屏会把它覆盖（`DsoCoreTask.c:359-361`）。
+- **必须在 `Refresh_DSO_Waveform` 之前调用**：`raw_sorted_buf` 与 `grid_buffer` 是同址 union，刷屏会把它覆盖（`DsoCoreTask.c:431-433`）。
 
 ### 5.2 点数与表的强耦合
 

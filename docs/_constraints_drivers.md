@@ -1,6 +1,6 @@
 # Drivers 层硬约束汇总
 
-> 约束清单 | 最后核对：`bd51f29`
+> 约束清单 | 最后核对：2027-01-01（工作区，基线 06a2962）
 > 覆盖范围：`UserCode/Drivers/` 全部组件（FLASH / TFT_LCD / INA226 / TMP102 / mcp4725 / Indev_Drivers）。
 > 每条都带 文件:行号，AI 改代码前逐条核对。组件机制详见同目录下各组件文档。
 
@@ -57,6 +57,7 @@
 | A11 | 编码器按键扫描必须 10ms 一次；`DEBOUNCE/LONG_PRESS/LONG_HOLD` 阈值单位都是扫描周期数 | `Keys.h:51-55`、`IndevDetectTask.c:70` |
 | A12 | 编码器"边转边按"期间必须抑制 CLICK/LONG_PRESS/LONG_HOLD（`rotated_while_down`） | `Encoder.c:95/103/117/129` |
 | A13 | `Key_Init` 强制定内部上拉（覆盖 CubeMX 的 NOPULL），禁止改回外部上拉 | `Keys.c:23-33` |
+| A14 | `Mono5x7` 在原有 0..15 号字符后追加 `M/X/I/N/G/R/S/-/~`（16..24）与 `T/F/P/+/s/u/n`（25..31），共 32 项、字模文件 1120 B；改 `font_map`/`font_num` 时必须同步更新设备外部 Flash `0:/font/Mono5x7.bin`（两份生成 bin 一致），否则新字形不显示 | `font.c:682-723`、`font.c:720` |
 
 ## 五、时序与调用上下文
 
