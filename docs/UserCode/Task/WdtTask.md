@@ -44,13 +44,13 @@
 |---|---|---|
 | `WDT_SENSOR` | `SensorTask.c:60` | 125 ms |
 | `WDT_INDEV` | `IndevDetectTask.c:45` | 10 ms |
-| `WDT_DPS` | `DpsCoreTask.c:927` | 1 ms |
-| `WDT_PID` | `DpsCoreTask.c:1713` | 1 ms（`Start_PIDTask` 循环首） |
-| `WDT_DSO` | `DsoCoreTask.c:496` | 采集/绘制循环（10 ms 量级，时基 100 ms/div 时可达 1250 ms） |
-| `WDT_AWG` | `AwgTask.c:799` | 事件驱动（等按键时阻塞，故期限 0） |
-| `WDT_DMM` | `DmmCoreTask.c:183` | 10 ms |
-| `WDT_PD` | `PdTask.c:422` | 轮询 20 ms 超时 |
-| `WDT_SERIAL` | `SerialCoreTask.c:246` | 事件驱动（期限 0） |
+| `WDT_DPS` | `DpsCoreTask.c:1382` | 1 ms |
+| `WDT_PID` | `DpsCoreTask.c:2131` | 1 ms（`Start_PIDTask` 循环首） |
+| `WDT_DSO` | `DsoCoreTask.c:513` | 采集/绘制循环（10 ms 量级，时基 100 ms/div 时可达 1250 ms） |
+| `WDT_AWG` | `AwgTask.c:1158` | 事件驱动（等按键时阻塞，故期限 0） |
+| `WDT_DMM` | `DmmCoreTask.c:226` | 10 ms |
+| `WDT_PD` | `PdTask.c:652` | 轮询 20 ms 超时 |
+| `WDT_SERIAL` | `SerialCoreTask.c:676` | 事件驱动（期限 0） |
 
 ## 四、依赖关系
 

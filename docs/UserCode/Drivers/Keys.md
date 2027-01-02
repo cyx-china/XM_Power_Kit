@@ -44,7 +44,7 @@
 
 - **分工：Keys/Encoder 只产生事件，Task/IndevDetectTask.c 负责扫描节拍与蜂鸣器，真正的"分发"在各消费方**
   - `UserCode/Task/IndevDetectTask.c:32` `Start_IndevDetectTask`：每 `osDelay(10)` 循环一次，在 `IsIndevDetectTaskRunnin==true` 时依次调 `Encoder_Scan()` 与 `Key_Scan()`（`:65-68`），同时处理 `BeezerQueue` 的蜂鸣请求；`Suspend_IndevDetectTask`/`Resume_IndevDetectTask`（`:81/87`）只改这个开关并 `Key_Init`+`Encoder_Init`。
-  - 事件消费方（各自定义按键语义）：`UserCode/Gui/gui_task.c:79`（GUI 导航）、用户侧 `UserCode/Task/APP/DpsCoreTask.c:909/932`、`DsoTask/DsoCoreTask.c:413`、`AwgTask.c:797`、`DmmCoreTask.c:141`、`PdTask.c:421`、`CalibrateTask.c:175`；`gui_task.c:101` 在切页时把队列中残留事件全部丢弃。
+  - 事件消费方（各自定义按键语义）：`UserCode/Gui/gui_task.c:79`（GUI 导航）、用户侧 `UserCode/Task/APP/DpsCoreTask.c:1409/1448`、`DsoTask/DsoCoreTask.c:423`、`AwgTask.c:1157`、`DmmCoreTask.c:172`、`PdTask.c:653`、`CalibrateTask.c:175`；`gui_task.c:101` 在切页时把队列中残留事件全部丢弃。
   - 结论：**没有"统一按键分发器"**。新增一个按键语义只需在对应消费方里加 case，不要改 Keys.c。
 - **`KEY_NUM`/`IndevTypeDef` 顺序耦合**：`Key_Scan` 以 `for (i=0; i<KEY_NUM; i++)` + `Key_ReadLevel((IndevTypeDef)i)` 遍历（`Keys.c:46-49`），`keys[]` 也是同一顺序。**新增实体按键必须加在 `KEY_ENCODER` 之前**，并把 `KEY_NUM` 同步 +1，否则编码器键会被当成实体键扫描（`Key_ReadLevel` 返回 0，无害但误导），或数组越界。
 - **必须在 10ms 节拍调用 `Key_Scan`**：所有阈值单位都是"扫描周期"（`Keys.h:51-55`）；`CLICK_MAX_CYCLES=30` 定义了但**代码未使用**，单击判定只要求"`press_cnt < LONG_PRESS_CYCLES`"（`Keys.c:119-120`），即 20ms~1s 之间的释放都算单击。

@@ -10,11 +10,11 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `SerialLink_Init(void)` | 函数 | `SerialCoreTask.h:128` | 建蓝牙 TX 完成信号量 + 启动 USART3 的 DMA 循环接收与 IDLE 中断 |
-| `SerialLink_Send(LinkId_t, const uint8_t *, uint16_t)` | 函数 | `SerialCoreTask.h:129` | 按链路分派发送，返回实际发出的字节数，0 表示失败 |
-| `SerialLink_UsbRx(const uint8_t *, uint32_t)` | 函数 | `SerialCoreTask.h:130` | **USB 中断中调用**，转 `SerialProto_Feed(LINK_USB, ...)`；调用者是 `USB_DEVICE/App/usbd_cdc_if.c:265` 的 `CDC_Receive_FS` |
-| `SerialLink_GetBtBaud(void)` | 函数 | `SerialCoreTask.h:131` | 返回当前蓝牙波特率（默认 115200） |
-| `SerialLink_SetBtBaud(uint32_t baud)` | 函数 | `SerialCoreTask.h:132` | 直接写 `USART3->BRR` 改波特率，并同步 `huart3.Init.BaudRate` |
+| `SerialLink_Init(void)` | 函数 | `SerialCoreTask.h:193` | 建蓝牙 TX 完成信号量 + 启动 USART3 的 DMA 循环接收与 IDLE 中断 |
+| `SerialLink_Send(LinkId_t, const uint8_t *, uint16_t)` | 函数 | `SerialCoreTask.h:194` | 按链路分派发送，返回实际发出的字节数，0 表示失败 |
+| `SerialLink_UsbRx(const uint8_t *, uint32_t)` | 函数 | `SerialCoreTask.h:195` | **USB 中断中调用**，转 `SerialProto_Feed(LINK_USB, ...)`；调用者是 `USB_DEVICE/App/usbd_cdc_if.c:265` 的 `CDC_Receive_FS` |
+| `SerialLink_GetBtBaud(void)` | 函数 | `SerialCoreTask.h:196` | 返回当前蓝牙波特率（默认 115200） |
+| `SerialLink_SetBtBaud(uint32_t baud)` | 函数 | `SerialCoreTask.h:197` | 直接写 `USART3->BRR` 改波特率，并同步 `huart3.Init.BaudRate` |
 | `USART3_IRQHandler(void)` | 中断 | `SerialLink.c:250` | USART3 中断入口：IDLE/错误清标志 → `bt_rx_drain()` 收包；TXE/TC 驱动发送。另有 `DMA1_Stream1_IRQHandler`（`SerialLink.c:161`）维护 DMA 写指针，见三、
 
 跨文件可见的全局变量：无（`s_bt_ring`、`s_bt_baud`、`s_bt_tx_*`、`s_bt_tx_sem` 全是文件私有 static）。
@@ -49,7 +49,7 @@
 - **蓝牙接收环形缓冲 512 字节**（`SerialLink.c:66`），DMA 循环模式下若消费者跑不赢写指针，最老的数据会被覆盖；现在这种情况不再静默：丢弃量计入 `s_bt_overflow`（`SerialLink.c:97-121`）。正常情况下 HT/TC 每 256 字节就会触发一次 drain，单次丢包很难发生。
 - **DMA1_Stream1 被独占**：`bt_rx_start` 直接 `DMA1_Stream1->CR = 0` 后忙等 `EN` 清零、`DMA1->LIFCR = 0x00000FC0` 清 Stream1 全部标志（`SerialLink.c:133-140`），其它外设不能占用该流。
 - **`SerialLink_SetBtBaud` 绕开 `HAL_UART_Init`**（`SerialLink.c:212`）：重新初始化 UART 会重配引脚并清掉 `CR3.DMAR`，蓝牙接收会停；因此只改 `BRR`。代价是 `huart3.Init.BaudRate` 要**手工同步**，否则后续任何人调 `HAL_UART_Init(&huart3, ...)` 又会按旧值覆盖。该方法假设 `OVER8 = 0`。
-- **改蓝牙波特率之前必须先把三件事做完**：①这次波特率要掉电保存（`SerialCoreTask.c:162` 写入 `0:/btcfg.bin`）；②应答已发出（`osDelay(50)`）；③蓝牙模块本身也改成同一个值。`SerialLink_SetBtBaud` **只改 MCU 侧**，模块不同步就再也连不上，只能靠 USB 再改回来。
+- **改蓝牙波特率之前必须先把三件事做完**：①这次波特率要掉电保存（`SerialCoreTask.c:568` 写入 `0:/btcfg.bin`）；②应答已发出（`osDelay(50)`）；③蓝牙模块本身也改成同一个值。`SerialLink_SetBtBaud` **只改 MCU 侧**，模块不同步就再也连不上，只能靠 USB 再改回来。
 - `SerialLink_Init` 不管 USB：USB 在 `InitTask.c:66` 的 `MX_USB_DEVICE_Init()` 里已经启动，本函数只负责蓝牙。
 
 ## 六、待确认

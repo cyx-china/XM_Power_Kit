@@ -16,7 +16,14 @@ from protocol import (
     CMD_PARAM_SET, CMD_SYS_BT_BAUD, CMD_SYS_INFO, CMD_SYS_REBOOT, CMD_NAMES,
     CMD_OTA_ABORT, CMD_OTA_APPLY, CMD_OTA_BEGIN, CMD_OTA_COMMIT, CMD_OTA_DATA,
     CMD_OTA_INFO, CMD_OTA_ROLLBACK,
-    FEATURE_MAINT,
+    CMD_APP_SWITCH, CMD_DPS_TELEM, CMD_DPS_SET_TARGET, CMD_DPS_SET_OUTPUT,
+    CMD_DPS_CLEAR_ALERT, FEATURE_MAINT, FEATURE_DPS,
+    CMD_DSO_TELEM, CMD_AWG_TELEM, CMD_AWG_APPLY, CMD_AWG_OUTPUT,
+    CMD_DSO_SET, CMD_DSO_PAUSE, CMD_DSO_SNAP, CMD_DSO_WAVE, DSO_WAVE_CHUNK,
+    CMD_DMM_TELEM, CMD_DMM_SET, CMD_DMM_HOLD, CMD_DMM_REL,
+    CMD_PD_TELEM, CMD_PD_REQUEST,
+    parse_dso_telemetry, parse_dso_frame_meta, parse_awg_telemetry, parse_dmm_telemetry, parse_pd_telemetry,
+    APP_HOME, APP_POWER, parse_dps_telemetry,
     FS_CHUNK, OTA_CHUNK, OTA_HEAD_SIZE, OtaResync,
     FrameParser, DeviceError, LinkError, build_frame, STATUS_TEXT,
     ST_E_CRC, ST_E_FS, ST_E_NOTFOUND,
@@ -215,6 +222,149 @@ class Device:
         except LinkError:
             # 设备重启时来不及回复属于正常现象
             pass
+
+    # ------------------------------------------------------------ DPS 遥测与远程操作
+    def get_dps_telemetry(self, timeout: float = 0.3, retries: int = 0) -> dict:
+        """读一次 DPS 遥测（含当前设备 APP）；设备不在电源 APP 时数值无意义。"""
+        data = self.request(CMD_DPS_TELEM, timeout=timeout, retries=retries)
+        return parse_dps_telemetry(data)
+
+    def set_dps_target(self, voltage: float, current: float) -> None:
+        """只改目标电压/电流，不改变输出开关；范围与设备界面一致。"""
+        if not 1.0 <= voltage <= 36.0:
+            raise ValueError("目标电压超出范围 1.0 ~ 36.0 V")
+        if not 0.1 <= current <= 10.0:
+            raise ValueError("目标电流超出范围 0.1 ~ 10.0 A")
+        mv = int(round(voltage * 1000.0))
+        ma = int(round(current * 1000.0))
+        self.request(CMD_DPS_SET_TARGET, struct.pack("<HH", mv, ma), timeout=2.0)
+
+    def set_dps_output(self, on: bool) -> None:
+        """请求设备开/关输出。开输出走设备完整上电与保护复位流程。"""
+        self.request(CMD_DPS_SET_OUTPUT, bytes([1 if on else 0]), timeout=3.0)
+
+    def clear_dps_alert(self) -> None:
+        """清除设备上的保护/DAC 提示；输出保持关闭。"""
+        self.request(CMD_DPS_CLEAR_ALERT, timeout=2.0)
+
+    # ------------------------------------------------------------ 其余 APP 遥测与远程控制
+    def get_dso_telemetry(self, timeout: float = 0.3, retries: int = 0) -> dict:
+        """读 DSO 测量/设置快照；只有返回的 app == APP_DSO 时数据才是实时的。"""
+        data = self.request(CMD_DSO_TELEM, timeout=timeout, retries=retries)
+        return parse_dso_telemetry(data)
+
+    def set_dso_settings(self, time_base: int, v_div: int, couple: int,
+                         edge: int, trigger_mode: int) -> None:
+        """修改 DSO 设置；参数均由固件再次校验，且要求设备正在运行 APP_DSO。"""
+        vals = [int(time_base), int(v_div), int(couple), int(edge), int(trigger_mode)]
+        if not 0 <= vals[0] <= 15 or not 0 <= vals[1] <= 7:
+            raise ValueError("DSO 时基或垂直档位超出范围")
+        if any(v not in (0, 1) for v in vals[2:]):
+            raise ValueError("DSO 耦合/触发设置超出范围")
+        self.request(CMD_DSO_SET, bytes(vals), timeout=2.0)
+
+    def set_dso_paused(self, paused: bool) -> None:
+        """暂停/继续 DSO 采样（暂停后当前帧才可抓取）。"""
+        self.request(CMD_DSO_PAUSE, bytes([1 if paused else 0]), timeout=2.0)
+
+    def capture_dso_frame(self) -> dict:
+        """抓取 DSO 暂停帧：先取同帧元数据，再按 400 点分段读取完整显示缓冲。"""
+        meta = parse_dso_frame_meta(self.request(CMD_DSO_SNAP, timeout=2.0))
+        total = int(meta.get("total", 0))
+        if not 2 <= total <= 4096:
+            raise LinkError("设备返回的 DSO 帧长度异常：%d" % total)
+        samples = bytearray()
+        offset = 0
+        while offset < total:
+            count = min(DSO_WAVE_CHUNK, total - offset)
+            data = self.request(CMD_DSO_WAVE, struct.pack("<HH", offset, count), timeout=2.0)
+            if len(data) < 6:
+                raise LinkError("DSO 波形分片应答过短")
+            r_total, r_offset, r_count = struct.unpack_from("<HHH", data, 0)
+            if r_total != total or r_offset != offset or r_count != count:
+                raise LinkError("DSO 波形分片不连续（期望 %d/%d，收到 %d/%d，总长 %d/%d）"
+                                % (offset, count, r_offset, r_count, total, r_total))
+            if len(data) < 6 + r_count:
+                raise LinkError("DSO 波形分片长度不足")
+            samples.extend(data[6:6 + r_count])
+            offset += r_count
+        if len(samples) != total:
+            raise LinkError("DSO 帧数据不完整（%d/%d）" % (len(samples), total))
+        meta["samples"] = bytes(samples)
+        return meta
+
+    def get_awg_telemetry(self, timeout: float = 0.3, retries: int = 0) -> dict:
+        data = self.request(CMD_AWG_TELEM, timeout=timeout, retries=retries)
+        return parse_awg_telemetry(data)
+
+    def get_dmm_telemetry(self, timeout: float = 0.3, retries: int = 0) -> dict:
+        data = self.request(CMD_DMM_TELEM, timeout=timeout, retries=retries)
+        return parse_dmm_telemetry(data)
+
+    def get_pd_telemetry(self, timeout: float = 0.3, retries: int = 0) -> dict:
+        data = self.request(CMD_PD_TELEM, timeout=timeout, retries=retries)
+        return parse_pd_telemetry(data)
+
+    def awg_apply(self, wave: int, freq_hz: int, duty_pct: int, amp_v: float, bias_v: float) -> None:
+        """应用 AWG 波形与参数；设备输出开启时会立即按新参数重生成。"""
+        wave = int(wave)
+        freq_hz = int(round(freq_hz))
+        duty_pct = int(round(duty_pct))
+        amp_mv = int(round(amp_v * 1000.0))
+        bias_mv = int(round(bias_v * 1000.0))
+        if not 0 <= wave <= 13:
+            raise ValueError("波形类型超出范围 0 ~ 13")
+        if not 10 <= freq_hz <= 50000:
+            raise ValueError("频率超出范围 10 ~ 50000 Hz")
+        if not 1 <= duty_pct <= 100:
+            raise ValueError("占空比超出范围 1 ~ 100 %")
+        if not 0 <= amp_mv <= 4950:
+            raise ValueError("振幅超出范围 0 ~ 4.95 V")
+        if not -4950 <= bias_mv <= 4950:
+            raise ValueError("偏置超出范围 -4.95 ~ 4.95 V")
+        self.request(CMD_AWG_APPLY, struct.pack("<BHBhh", wave, freq_hz, duty_pct, amp_mv, bias_mv),
+                     timeout=2.0)
+
+    def set_awg_output(self, on: bool) -> None:
+        """请求开/关 AWG 输出；开输出需设备生成波形成功，关输出立即停止。"""
+        self.request(CMD_AWG_OUTPUT, bytes([1 if on else 0]), timeout=2.0)
+
+    def set_dmm_page(self, page: int) -> None:
+        """切换 DMM 页面 0=V 1=A 2=电阻 3=二极管（换页会关 HOLD、清 REL）。"""
+        if int(page) not in (0, 1, 2, 3):
+            raise ValueError("万用表页面超出范围")
+        self.request(CMD_DMM_SET, bytes([int(page)]), timeout=1.5)
+
+    def set_dmm_hold(self, hold: bool) -> None:
+        self.request(CMD_DMM_HOLD, bytes([1 if hold else 0]), timeout=1.5)
+
+    def toggle_dmm_rel(self) -> None:
+        self.request(CMD_DMM_REL, timeout=1.5)
+
+    def request_pd_voltage(self, index: int) -> None:
+        """请求 CH224A 电压档位 0=5V 1=9V 2=12V 3=15V 4=20V 5=28V（影响设备输入供电）。"""
+        if int(index) not in range(6):
+            raise ValueError("PD 电压档位超出范围")
+        self.request(CMD_PD_REQUEST, bytes([int(index)]), timeout=1.5)
+
+    def switch_app(self, app: int) -> None:
+        """请求设备切换 APP（异步生效，实际结果由后续遥测确认）。"""
+        self.request(CMD_APP_SWITCH, bytes([int(app)]), timeout=2.0)
+
+    def require_home_app(self) -> None:
+        """文件传输/固件更新前确认设备在主界面；不满足时抛出可弹窗的异常。"""
+        if self.maintenance:
+            return                       # Bootloader 维护模式没有 APP 概念
+        if not (self.features & FEATURE_DPS):
+            raise LinkError("设备固件不支持界面状态查询，无法确认是否在主界面；"
+                            "请先升级到带远程监控的新版固件")
+        try:
+            t = self.get_dps_telemetry(timeout=1.0, retries=1)
+        except DeviceError as exc:
+            raise LinkError("无法读取设备当前 APP：%s" % exc)
+        if t["app"] != APP_HOME:
+            raise LinkError("设备当前不在主界面（APP 选择页），当前为「%s」。"
+                            "请先在设备上切到主界面，再进行文件传输或固件更新" % t["app_name"])
 
     # ------------------------------------------------------------ 参数
     def get_params_raw(self, kind: str = "current") -> bytes:

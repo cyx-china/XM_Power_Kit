@@ -15,7 +15,7 @@
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
 | `Start_LcdFlushTask` | 函数 | `LcdFlushTask.c:36` | 任务主体，懒创建完成信号量后进入消费循环 |
-| `DrawData_Done_SemHandle` | 全局 `osSemaphoreId_t` | `LcdFlushTask.c:34` / `UserTask.h:104` | `DRAW_DATA` 完成信号量；**计数上限 1，且不在 `MX_FREERTOS_Init` 里创建**，由本任务第一行懒创建 |
+| `DrawData_Done_SemHandle` | 全局 `osSemaphoreId_t` | `LcdFlushTask.c:34` / `UserTask.h:112` | `DRAW_DATA` 完成信号量；**计数上限 1，且不在 `MX_FREERTOS_Init` 里创建**，由本任务第一行懒创建 |
 | `LcdMsgQueueHandle` | 队列句柄（外部定义） | `os_handles.h:54` / `freertos.c:318` | 深度 48、元素为 `refresh_msg_t*` 指针 |
 
 ## 三、函数表

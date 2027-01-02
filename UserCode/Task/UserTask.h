@@ -32,8 +32,8 @@
 extern ADC_HandleTypeDef hadc1;
 extern DMA_HandleTypeDef hdma_adc1;
 
-#define SYS_VERSION_CODE        "STM32F407VE.261223.Rel.0017"
-#define VERSION_STR             "Rel.0017"  // 固件版本号
+#define SYS_VERSION_CODE        "STM32F407VE.270103.Rel.0018"
+#define VERSION_STR             "Rel.0018"  // 固件版本号
 
 extern char Sys_Version[30];
 /*==================== InitTask ===================*/
@@ -139,6 +139,118 @@ void Resume_GuiTask(void);
 /*================== DpsCoreTask ==================*/
 extern volatile bool PowerMode;
 
+/* 上位机遥测快照：只读，不改变任何电源状态 */
+typedef struct {
+    uint8_t app;                // RunningApp
+    uint8_t mode;               // 0=CV 1=CC
+    uint8_t output_on;          // IsPowerOn
+    uint8_t fault;              // DpsSafety_GetFault() 锁存故障码
+    uint8_t alert;              // 当前屏幕提示：0 无 / 1..3 保护 / 4 DAC 未就绪
+    float   voltage;            // 显示值 V
+    float   current;            // 显示值 A
+    float   power;              // W
+    float   target_voltage;     // 目标 V
+    float   target_current;     // 目标 A
+} DpsRemoteStatus_t;
+
+void DPS_Remote_GetStatus(DpsRemoteStatus_t *out);
+bool DPS_Remote_SetTarget(float voltage, float current);
+bool DPS_Remote_SetOutput(bool on);
+bool DPS_Remote_ClearAlert(void);
+
+/*================== 其余 APP 遥测快照与远程控制 ==================*/
+/* 只读快照，不改变任何测量/输出状态。app 字段为 RunningApp，只有等于对应 APP 时数据才算实时。 */
+typedef struct {
+    uint8_t  app;
+    uint8_t  time_base;       // TimeBase_e 0..15
+    uint8_t  v_div;           // Vdiv_e 0..7
+    uint8_t  couple;          // 0=DC 1=AC
+    uint8_t  edge;            // 0=上升沿 1=下降沿
+    uint8_t  trigger_mode;    // 0=自动 1=单次
+    uint8_t  flags;           // bit0 暂停 bit1 测量有效 bit2 触轨 bit3 叠层显示
+    uint8_t  timing_valid;    // bit0 TR bit1 TF bit2 +PW bit3 -PW
+    uint32_t freq_hz;
+    uint32_t duty_pct_x100;
+    int32_t  vpp_mv;
+    int32_t  vmax_mv;
+    int32_t  vmin_mv;
+    int32_t  vavg_mv;
+    int32_t  vrms_mv;
+    uint32_t rise_time_ns;
+    uint32_t fall_time_ns;
+    uint32_t pos_width_ns;
+    uint32_t neg_width_ns;
+    uint32_t sample_rate_hz;
+} DsoRemoteStatus_t;
+
+typedef struct {
+    uint8_t  app;
+    uint8_t  wave;            // WaveCursor_e 0..13
+    uint8_t  output_on;
+    uint8_t  reserved;
+    uint32_t freq_hz;
+    uint32_t duty_pct;        // 1..100
+    int32_t  amp_mv;          // 0..4950
+    int32_t  bias_mv;         // -4950..4950
+} AwgRemoteStatus_t;
+
+typedef struct {
+    uint8_t app;
+    uint8_t page;             // 0=V 1=A 2=电阻 3=二极管
+    uint8_t hold;             // 1=HOLD 中（设备屏幕暂停刷新）
+    uint8_t rel_on;
+    uint8_t res_range;        // 0=2KΩ档 1=30KΩ档
+    uint8_t ol;               // 1=超量程/无效
+    uint8_t shorted;          // 二极管页通断判定状态（临时，随刷新更新）
+    uint8_t reserved;
+    float   value;            // 主读数：V/A/Ω；二极管短路时=等效电阻Ω，否则=正向压降V
+} DmmRemoteStatus_t;
+
+typedef struct {
+    uint8_t  app;
+    uint8_t  online;
+    uint8_t  sel;             // 档位 0..5
+    uint8_t  pending;         // 协商中
+    uint8_t  status_raw;      // CH224A 0x09 原始状态位
+    uint8_t  reserved[3];
+    uint16_t cur_limit_ma;
+    uint16_t pending_mv;
+    int32_t  input_voltage_mv;
+    int32_t  input_current_ma;
+    int32_t  input_power_mw;
+} PdRemoteStatus_t;
+
+void DSO_Remote_GetStatus(DsoRemoteStatus_t *out);
+/* 暂停帧快照：DSO_Remote_CaptureFrame 只允许暂停/单次完成态；元数据与采样点来自同一帧 */
+#define DSO_REMOTE_WAVE_POINTS 601U
+typedef struct {
+    uint8_t  app;
+    uint8_t  time_base;
+    uint8_t  v_div;
+    uint8_t  couple;
+    uint8_t  edge;
+    uint8_t  trigger_mode;
+    uint8_t  flags;
+    uint8_t  reserved;
+    uint16_t total;
+    uint32_t sample_rate_hz;
+} DsoRemoteFrameInfo_t;
+bool DSO_Remote_SetSettings(uint8_t time_base, uint8_t v_div, uint8_t couple,
+                            uint8_t edge, uint8_t trigger_mode);
+bool DSO_Remote_SetPaused(bool paused);
+bool DSO_Remote_CaptureFrame(DsoRemoteFrameInfo_t *out);
+uint16_t DSO_Remote_ReadFrame(uint16_t offset, uint8_t *out, uint16_t max_len);
+void AWG_Remote_GetStatus(AwgRemoteStatus_t *out);
+bool AWG_Remote_Apply(uint8_t wave, uint16_t freq_hz, uint8_t duty_pct,
+                      int16_t amp_mv, int16_t bias_mv);
+bool AWG_Remote_SetOutput(bool on);
+void DMM_Remote_GetStatus(DmmRemoteStatus_t *out);
+bool DMM_Remote_SetPage(uint8_t page);
+bool DMM_Remote_SetHold(bool hold);
+bool DMM_Remote_ToggleRel(void);
+void PD_Remote_GetStatus(PdRemoteStatus_t *out);
+bool PD_Remote_Request(uint8_t volt_index);
+
 void Suspend_DpsCoreTask(void);
 void Resume_DpsCoreTask(void);
 
@@ -169,4 +281,3 @@ void Suspend_DsoCoreTask(void);
 void Resume_DsoCoreTask(void);
 
 #endif //XM_POWER_KIT_USERTASK_H
-

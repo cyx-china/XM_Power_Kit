@@ -13,8 +13,8 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `AppListType` | 枚举别名 | `UserTask.h:107-116` | APP 编号，见第五节约束 |
-| `RunningApp` | `AppListType` | `UserTask.h:118`，定义 `PageSelectTask.c:29` | 当前运行的 APP；切换过程中会短暂为 `APP_NONE`。**跨文件可读全局**，各 APP 在按键处理里用它做防御 |
+| `AppListType` | 枚举别名 | `UserTask.h:115-124` | APP 编号，见第五节约束 |
+| `RunningApp` | `AppListType` | `UserTask.h:126`，定义 `PageSelectTask.c:29` | 当前运行的 APP；切换过程中会短暂为 `APP_NONE`。**跨文件可读全局**，各 APP 在按键处理里用它做防御 |
 | `Start_PageSelectTask` | 函数 | `PageSelectTask.c:34` | 任务入口，由 `freertos.c:346` 创建（栈 512×4B，`osPriorityHigh`） |
 | `AppSwitchQueueHandle` | 队列句柄 | `os_handles.h:55` | 深度 **1**（`freertos.c:315`），元素为 `AppListType`。队列满时 `Put` 带 10 tick 超时，超时即失败 |
 | `PageSelectTaskHandle` | 线程句柄 | `os_handles.h:27` | InitTask 用 `osThreadResume` 放行 |

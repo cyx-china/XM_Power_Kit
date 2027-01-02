@@ -10,9 +10,9 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `FileService_Handle(const ProtoFrame_t *req, uint8_t *out, uint16_t *out_len)` | 函数 | `SerialCoreTask.h:135` | 文件类 9 条命令的分发入口，返回 `ProtoStatus_t`，数据写进 `out`（不含状态码字节） |
-| `FileService_GetCapacity(uint32_t *total_kb, uint32_t *free_kb)` | 函数 | `SerialCoreTask.h:136` | `f_getfree` 换算成 KB；SYS_INFO 和 FS_INFO 都用它 |
-| `FileService_InvalidateGfx(void)` | 函数 | `SerialCoreTask.h:137` | 请求图形层关闭常驻文件并清字模缓存，最多等 200ms |
+| `FileService_Handle(const ProtoFrame_t *req, uint8_t *out, uint16_t *out_len)` | 函数 | `SerialCoreTask.h:200` | 文件类 9 条命令的分发入口，返回 `ProtoStatus_t`，数据写进 `out`（不含状态码字节） |
+| `FileService_GetCapacity(uint32_t *total_kb, uint32_t *free_kb)` | 函数 | `SerialCoreTask.h:201` | `f_getfree` 换算成 KB；SYS_INFO 和 FS_INFO 都用它 |
+| `FileService_InvalidateGfx(void)` | 函数 | `SerialCoreTask.h:202` | 请求图形层关闭常驻文件并清字模缓存，最多等 200ms |
 
 跨文件可见的全局变量：无；`s_path` / `s_path2`（各 128 字节）是文件私有 static。
 
@@ -57,7 +57,7 @@
 
 ### 5.2 硬约束
 
-- **单块上限 432 字节**（`FS_CHUNK_MAX`，`SerialCoreTask.h:48`）。读时超过自动截断，**写时超过直接回 `ST_E_TOOBIG`**（`FileService.c:273-275`）。上限来源：`PROTO_MAX_PAYLOAD(512)` − 1 字节路径长度 − 100 字节路径 − 6 字节 offset/len 头 = 405…实际取 432 是因为上位机限制路径 ≤ 100 字节且应答还要装 1 字节状态码；**主机必须自己按 432 分块**。
+- **单块上限 432 字节**（`FS_CHUNK_MAX`，`SerialCoreTask.h:90`）。读时超过自动截断，**写时超过直接回 `ST_E_TOOBIG`**（`FileService.c:273-275`）。上限来源：`PROTO_MAX_PAYLOAD(512)` − 1 字节路径长度 − 100 字节路径 − 6 字节 offset/len 头 = 405…实际取 432 是因为上位机限制路径 ≤ 100 字节且应答还要装 1 字节状态码；**主机必须自己按 432 分块**。
 - **路径上限 100 字节**（上位机 `V7上位机/filetree.py:12` 的 `MAX_REMOTE_PATH`），固件侧 `fs_norm` 允许 `FS_PATH_MAX-3 = 125` 字节；路径长度字段是 `u8`，**最多 255**，但超过 125 会被 `ST_E_PARAM` 拒绝。
 - **`..` 一律拒绝**（`FileService.c:78`），因此无法越出 `0:/` 根目录，也无法通过相对路径访问到卷外。
 - **`FS_WRITE` 的 `offset == 0` 语义是「整文件重建」**：`FA_CREATE_ALWAYS` 会立刻截断文件重新写（`FileService.c:287`）。**分块上传时第一块必须带 offset 0**，否则 `FA_OPEN_EXISTING` 打不开会回 `ST_E_NOTFOUND`。

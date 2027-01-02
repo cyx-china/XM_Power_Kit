@@ -73,7 +73,7 @@
 
 ## 五、约束与陷阱
 
-- 本文件**不含 `DrawData_Done_SemHandle`**：它由 `LcdFlushTask.c:34` 定义、`UserTask.h:104` 声明，且**懒创建**（`LcdFlushTask.c:41`–`43`），不在 `MX_FREERTOS_Init` 里。找信号量时不要只翻这里。
+- 本文件**不含 `DrawData_Done_SemHandle`**：它由 `LcdFlushTask.c:34` 定义、`UserTask.h:112` 声明，且**懒创建**（`LcdFlushTask.c:41`–`43`），不在 `MX_FREERTOS_Init` 里。找信号量时不要只翻这里。
 - **`Flash_MutexHandle` 是非递归互斥量**：任何"在持 Flash 锁的情况下调用 FATFS"的代码都会立刻自锁（`UserDefineManage.c:187`–`189` 记录了这个坑）。参数模块因此自建私有互斥量。
 - `AppSwitchQueue` 深度只有 **1**：连续快速切换 APP 时后一次投递会失败（`CalibrateTask.c:152` 给了 10 tick 超时）。
 - `LcdMsgQueue` 深度 48 只是"缓冲"，真正的背压点是 16 块静态绘图池（`lcd_draw_api.c:15`）。

@@ -65,7 +65,7 @@ DsoCal_Origin_Main  ──第1击──> 6 档原点循环（X1..X32，每档 �
 
 - 外部声明（在文件头 `extern` 声明、实现在别处，不属于本组件）：`DSO_ADC_Init`、`DSO_ADC_SetMulti`（`DSO_Calibrate.c:17-18`）；ADC 回调 `CB_DSO_CAL_ADC_ConvCplt` 则是本文件自己注册并实现的（`DSO_Calibrate.c:93` / `:453`）
 - 依赖：[SwitchManager](../Manager/SwitchManager.md)（`OSC_Couple_Ctrl` / `OSC_Attenuation_Ctrl` / `OSC_Magnify_Ctrl`）、[wave_generator](../Algorithm/wave_generator.md)（`WaveGen_DC`）、`DSO_ADC_Init` / `DSO_ADC_SetMulti`（[DsoCoreTask](../Task/DsoCoreTask.md)）、[UserDefineManage](../Manager/UserDefineManage.md)、[CalCommon](CalCommon.md)、[CalClamp](CalCommon.md)
-- 被依赖：[CalibrateTask](../Task/CalibrateTask.md)；参数消费者 [DsoCoreTask](../Task/DsoCoreTask.md) `Calculat_ZoomFactors`（`DsoCoreTask.c:940-958`：`zoom_factor = target_gain / (gain × atten)`）
+- 被依赖：[CalibrateTask](../Task/CalibrateTask.md)；参数消费者 [DsoCoreTask](../Task/DsoCoreTask.md) `Calculat_ZoomFactors`（`DsoCoreTask.c:957-975`：`zoom_factor = target_gain / (gain × atten)`）
 
 ## 五、约束与陷阱
 
@@ -77,8 +77,8 @@ DsoCal_Origin_Main  ──第1击──> 6 档原点循环（X1..X32，每档 �
 | `OSC_Factor` | `DsoCal_Divider_Main_handler` | **两点比值**：`(V_att1 − 1.65) / (V_att5 − 1.65)` |
 | `OSC_AMP_X2` ~ `OSC_AMP_X64`（6 个 float） | `CalibrateSingleGainStep` | **单点**：`((adc×3.3/255) − 1.65) / (dac_v / 5)` |
 
-- 六个放大档**都标定**了，但 `Calculat_ZoomFactors` 只用 X2..X32（`DsoCoreTask.c:946-954` 的 switch 没有 `Magnify_64`），`OSC_AMP_X64` 目前没有消费者。
-- `OSC_Factor` 是"1 倍读数 / 5 倍读数"，消费者那边取 `atten = 1.0f / UserParam.OSC_Factor`（`DsoCoreTask.c:943`），所以**两个读数的减法次序不能反**。
+- 六个放大档**都标定**了，但 `Calculat_ZoomFactors` 只用 X2..X32（`DsoCoreTask.c:963-971` 的 switch 没有 `Magnify_64`），`OSC_AMP_X64` 目前没有消费者。
+- `OSC_Factor` 是"1 倍读数 / 5 倍读数"，消费者那边取 `atten = 1.0f / UserParam.OSC_Factor`（`DsoCoreTask.c:960`），所以**两个读数的减法次序不能反**。
 - 分压/放大校准都靠 `WaveGen_DC` 产生的 1.5V 和 3.94..0.12V，**依赖信号源的输出本身准确**；信号源未校准时会把这部分误差叠进示波器系数。
 
 ### 2. `DSO_AVG_ADC_VAL` 的类型是被修过的

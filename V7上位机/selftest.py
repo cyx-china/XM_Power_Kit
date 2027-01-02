@@ -66,6 +66,51 @@ class SimDevice:
         self.ota_fail = 0
         self.ota_req = False
         self.maint = False           # True 表示模拟停在 bootloader 维护模式
+        # DPS / APP 模拟状态（与固件 AppListType、DPS 遥测布局对应）
+        self.app = PR.APP_HOME
+        self.output_on = False
+        self.mode = 0
+        self.fault = 0
+        self.alert = 0
+        self.voltage_v = 12.0
+        self.current_a = 2.0
+        self.target_v = 5.0
+        self.target_i = 2.0
+        # 其余 APP 模拟状态
+        self.awg_wave = 0
+        self.awg_output = False
+        self.awg_freq = 1000
+        self.awg_duty = 50
+        self.awg_amp_mv = 1000
+        self.awg_bias_mv = 0
+        self.dmm_page = 0
+        self.dmm_hold = False
+        self.dmm_rel = False
+        self.dmm_range = 0
+        self.dmm_ol = False
+        self.dmm_short = False
+        self.dmm_value = 1.2345
+        self.pd_online = True
+        self.pd_sel = 0
+        self.pd_pending = False
+        self.pd_status_raw = 0x3F
+        self.pd_cur_limit = 3000
+        self.pd_pending_mv = 0
+        self.vin = 12.0
+        self.iin = 1.0
+        self.pin = 12.0
+        self.dso_paused = False
+        self.dso_meas_valid = True
+        self.dso_clipped = False
+        self.dso_overlay = False
+        self.dso_timing_valid = 0x0F
+        self.dso_time_base = 7
+        self.dso_vdiv = 5
+        self.dso_couple = 0
+        self.dso_edge = 0
+        self.dso_trigger = 0
+        self.dso_snapshot = None
+        self.dso_frame = bytes(((i * 7) % 256) for i in range(601))
 
     def feed(self, data: bytes) -> bytes:
         out = []
@@ -83,19 +128,227 @@ class SimDevice:
         return payload[i:i + n].decode("utf-8")
 
     def _handle(self, cmd, p):
+        if (not self.maint and self.app != PR.APP_HOME and cmd in (
+                PR.CMD_FS_READ, PR.CMD_FS_WRITE, PR.CMD_FS_DELETE, PR.CMD_FS_RENAME,
+                PR.CMD_FS_MKDIR, PR.CMD_OTA_BEGIN, PR.CMD_OTA_DATA,
+                PR.CMD_OTA_COMMIT, PR.CMD_OTA_ROLLBACK)):
+            return bytes([PR.ST_E_STATE])
+
         if cmd == PR.CMD_SYS_INFO:
             if self.maint:
                 ver = b"XM Power Kit Bootloader"
                 features = 0x001D          # USB|FS|OTA|维护模式
             else:
                 ver = b"STM32F407VE.TEST.Rel.9999"
-                features = 0x0007
+                features = 0x00EF          # USB|BT|FS|OTA|DPS + APPS + DSO 扩展远程命令
             body = bytes([PR.PROTO_VER, len(ver)]) + ver
             body += bytes([0 if self.maint else P.PARAM_TOTAL_COUNT])
             body += struct.pack("<HHII", 0 if self.maint else P.PARAM_TOTAL_BYTES,
                                 features, 0 if self.maint else 115200, 0)
             body += struct.pack("<II", 32768, 20000)
             return b"\x00" + body
+
+        if cmd == PR.CMD_APP_SWITCH:
+            if len(p) < 1 or not (PR.APP_HOME <= p[0] <= PR.APP_PD):
+                return bytes([PR.ST_E_PARAM])
+            app = p[0]
+            if app != self.app:
+                if self.app == PR.APP_POWER:
+                    self.output_on = False
+                self.app = app
+                if app == PR.APP_POWER:
+                    # 设备每次进入电源 APP 都强制 5V/2A、输出关闭
+                    self.target_v, self.target_i = 5.0, 2.0
+                    self.output_on = False
+                    self.fault = 0
+                    self.alert = 0
+            return b"\x00"
+
+        if cmd == PR.CMD_DPS_TELEM:
+            v_mv = int(round(self.voltage_v * 1000.0))
+            i_ma = int(round(self.current_a * 1000.0))
+            data = struct.pack("<6B2xiiiHH2x", PR.DPS_TELEM_VERSION, self.app, self.mode,
+                               1 if self.output_on else 0, self.fault, self.alert,
+                               v_mv, i_ma, int(round(self.voltage_v * self.current_a * 1000.0)),
+                               int(round(self.target_v * 1000.0)), int(round(self.target_i * 1000.0)))
+            return b"\x00" + data
+
+        if cmd == PR.CMD_DPS_SET_TARGET:
+            if self.app != PR.APP_POWER:
+                return bytes([PR.ST_E_STATE])
+            if len(p) < 4:
+                return bytes([PR.ST_E_PARAM])
+            mv, ma = struct.unpack("<HH", p[:4])
+            if not (1000 <= mv <= 36000 and 100 <= ma <= 10000):
+                return bytes([PR.ST_E_PARAM])
+            if self.fault or self.alert:
+                return bytes([PR.ST_E_BUSY])
+            self.target_v, self.target_i = mv / 1000.0, ma / 1000.0
+            return b"\x00"
+
+        if cmd == PR.CMD_DPS_SET_OUTPUT:
+            if self.app != PR.APP_POWER:
+                return bytes([PR.ST_E_STATE])
+            if len(p) < 1 or p[0] > 1:
+                return bytes([PR.ST_E_PARAM])
+            if p[0]:
+                if self.fault or self.alert:
+                    return bytes([PR.ST_E_BUSY])
+                self.fault = 0
+                self.alert = 0
+                self.output_on = True
+            else:
+                self.output_on = False
+            return b"\x00"
+
+        if cmd == PR.CMD_DPS_CLEAR_ALERT:
+            if self.app != PR.APP_POWER:
+                return bytes([PR.ST_E_STATE])
+            self.fault = 0
+            self.alert = 0
+            return b"\x00"
+
+        # ---------------- DSO / AWG / DMM / PD 遥测与远程控制（模拟） ----------------
+        if cmd == PR.CMD_DSO_TELEM:
+            flags = ((1 if self.dso_paused else 0) | (2 if self.dso_meas_valid else 0) |
+                     (4 if self.dso_clipped else 0) | (8 if self.dso_overlay else 0))
+            data = bytearray(64)
+            data[:9] = bytes([PR.DSO_TELEM_VERSION, self.app, self.dso_time_base,
+                              self.dso_vdiv, self.dso_couple, self.dso_edge,
+                              self.dso_trigger,
+                              flags, self.dso_timing_valid])
+            struct.pack_into("<II", data, 12, 1000, 5000)
+            struct.pack_into("<5i", data, 20, 2000, 1000, -1000, 0, 707)
+            struct.pack_into("<5I", data, 40, 1000000, 1000000, 500000, 500000, 600000)
+            return b"\x00" + bytes(data)
+
+        if cmd == PR.CMD_DSO_SET:
+            if len(p) < 5 or p[0] > 15 or p[1] > 7 or any(v > 1 for v in p[2:5]):
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_DSO:
+                return bytes([PR.ST_E_STATE])
+            (self.dso_time_base, self.dso_vdiv, self.dso_couple,
+             self.dso_edge, self.dso_trigger) = tuple(p[:5])
+            self.dso_snapshot = None
+            return b"\x00"
+
+        if cmd == PR.CMD_DSO_PAUSE:
+            if len(p) < 1 or p[0] > 1:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_DSO:
+                return bytes([PR.ST_E_STATE])
+            self.dso_paused = bool(p[0])
+            if not self.dso_paused:
+                self.dso_snapshot = None
+            return b"\x00"
+
+        if cmd == PR.CMD_DSO_SNAP:
+            if self.app != PR.APP_DSO or not self.dso_paused:
+                return bytes([PR.ST_E_STATE])
+            self.dso_snapshot = self.dso_frame
+            flags = 1 | (2 if self.dso_meas_valid else 0) | (4 if self.dso_clipped else 0) | (8 if self.dso_overlay else 0)
+            meta = struct.pack("<8BHI2x", PR.DSO_FRAME_VERSION, self.dso_time_base,
+                               self.dso_vdiv, self.dso_couple, self.dso_edge,
+                               self.dso_trigger, flags, 0, len(self.dso_snapshot), 600000)
+            return b"\x00" + meta
+
+        if cmd == PR.CMD_DSO_WAVE:
+            if len(p) < 4:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_DSO:
+                return bytes([PR.ST_E_STATE])
+            if self.dso_snapshot is None:
+                return bytes([PR.ST_E_STATE])
+            offset, count = struct.unpack_from("<HH", p, 0)
+            if count == 0 or count > PR.DSO_WAVE_CHUNK or offset + count > len(self.dso_snapshot):
+                return bytes([PR.ST_E_PARAM])
+            data = self.dso_snapshot[offset:offset + count]
+            return b"\x00" + struct.pack("<HHH", len(self.dso_snapshot), offset, len(data)) + data
+
+        if cmd == PR.CMD_AWG_TELEM:
+            data = struct.pack("<4BIIii4x", PR.AWG_TELEM_VERSION, self.app, self.awg_wave,
+                               1 if self.awg_output else 0, self.awg_freq, self.awg_duty,
+                               self.awg_amp_mv, self.awg_bias_mv)
+            return b"\x00" + data
+
+        if cmd == PR.CMD_AWG_APPLY:
+            if len(p) < 8:
+                return bytes([PR.ST_E_PARAM])
+            wave, freq, duty, amp, bias = struct.unpack_from("<BHBhh", p, 0)
+            if not (wave < 14 and 10 <= freq <= 50000 and 1 <= duty <= 100 and
+                    0 <= amp <= 4950 and -4950 <= bias <= 4950):
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_AWG:
+                return bytes([PR.ST_E_STATE])
+            self.awg_wave, self.awg_freq, self.awg_duty = wave, freq, duty
+            self.awg_amp_mv, self.awg_bias_mv = amp, bias
+            return b"\x00"
+
+        if cmd == PR.CMD_AWG_OUTPUT:
+            if len(p) < 1 or p[0] > 1:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_AWG:
+                return bytes([PR.ST_E_STATE])
+            self.awg_output = bool(p[0])
+            return b"\x00"
+
+        if cmd == PR.CMD_DMM_TELEM:
+            data = struct.pack("<8Bf8x", PR.DMM_TELEM_VERSION, self.app, self.dmm_page,
+                               1 if self.dmm_hold else 0, 1 if self.dmm_rel else 0,
+                               self.dmm_range, 1 if self.dmm_ol else 0,
+                               1 if self.dmm_short else 0, self.dmm_value)
+            return b"\x00" + data
+
+        if cmd == PR.CMD_DMM_SET:
+            if len(p) < 1 or p[0] >= 4:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_DMM:
+                return bytes([PR.ST_E_STATE])
+            if p[0] != self.dmm_page:
+                self.dmm_page = p[0]
+                self.dmm_hold = False
+                self.dmm_rel = False
+            return b"\x00"
+
+        if cmd == PR.CMD_DMM_HOLD:
+            if len(p) < 1 or p[0] > 1:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_DMM:
+                return bytes([PR.ST_E_STATE])
+            self.dmm_hold = bool(p[0])
+            return b"\x00"
+
+        if cmd == PR.CMD_DMM_REL:
+            if self.app != PR.APP_DMM:
+                return bytes([PR.ST_E_STATE])
+            if self.dmm_page == 3:
+                return bytes([PR.ST_E_BUSY])
+            self.dmm_rel = not self.dmm_rel
+            return b"\x00"
+
+        if cmd == PR.CMD_PD_TELEM:
+            data = struct.pack("<6B2xHHiii", PR.PD_TELEM_VERSION, self.app,
+                               1 if self.pd_online else 0, self.pd_sel,
+                               1 if self.pd_pending else 0, self.pd_status_raw,
+                               self.pd_cur_limit, self.pd_pending_mv,
+                               int(round(self.vin * 1000)), int(round(self.iin * 1000)),
+                               int(round(self.pin * 1000)))
+            return b"\x00" + data
+
+        if cmd == PR.CMD_PD_REQUEST:
+            if len(p) < 1 or p[0] >= 6:
+                return bytes([PR.ST_E_PARAM])
+            if self.app != PR.APP_PD:
+                return bytes([PR.ST_E_STATE])
+            if not self.pd_online:
+                return bytes([PR.ST_E_BUSY])
+            if p[0] == 5 and not (self.pd_status_raw & 0x20):
+                return bytes([PR.ST_E_BUSY])
+            self.pd_sel = p[0]
+            self.pd_pending = True
+            self.pd_pending_mv = PR.PD_VOLT_MV[p[0]]
+            self.pin = self.vin * self.iin
+            return b"\x00"
 
         if cmd == PR.CMD_PARAM_GET:
             return b"\x00" + bytes(self.params)
@@ -441,8 +694,16 @@ def main() -> int:
     # 8) 批量操作：递归列举 / 上传目录 / 下载目录 / 删除目录
     _test_batch()
 
+    # 9) DPS 遥测 / 远程设定 / 输出 / 清故障 / APP 切换 / 主界面门禁
+    _test_remote_dps()
+
+    # 10) DSO/AWG/DMM/PD 遥测与远程控制（模拟设备）
+    _test_remote_apps()
+
     print("全部自检通过：协议编解码 / 参数 / 目录 / 上传 / 下载 / 重命名 / 删除 / 错误码 / "
-          "OTA 升级包 / 维护模式一键升级 / 批量上传下载删除")
+          "OTA 升级包 / 维护模式一键升级 / 批量上传下载删除 / DPS 远程与 APP 门禁 / "
+          "DSO/AWG/DMM/PD 遥测与控制")
+    print("（含 DSO 设置/暂停帧快照与分段读取）")
     return 0
 
 
@@ -531,6 +792,240 @@ def _test_batch() -> None:
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
+
+def _test_remote_dps() -> None:
+    dev = FakeDevice()
+    info = dev.get_info()
+    assert info["features"] & PR.FEATURE_DPS, info
+
+    t = dev.get_dps_telemetry()
+    assert t["app"] == PR.APP_HOME and not t["output_on"], t
+    dev.require_home_app()
+
+    # 切到电源 APP：设备以 5V/2A、输出关闭启动
+    dev.switch_app(PR.APP_POWER)
+    t = dev.get_dps_telemetry()
+    assert t["app"] == PR.APP_POWER
+    assert t["target_voltage_mv"] == 5000 and t["target_current_ma"] == 2000, t
+    assert t["output_on"] is False
+
+    dev.set_dps_target(12.6, 3.4)
+    t = dev.get_dps_telemetry()
+    assert t["target_voltage_mv"] == 12600 and t["target_current_ma"] == 3400, t
+    assert t["output_on"] is False
+    assert abs(t["voltage"] - 12.0) < 1e-6 and abs(t["current"] - 2.0) < 1e-6
+    assert abs(t["power"] - 24.0) < 1e-6
+
+    for bad in ((0.9, 1.0), (36.1, 1.0), (5.0, 0.05), (5.0, 10.1)):
+        try:
+            dev.set_dps_target(*bad)
+            raise AssertionError("越界目标应当被上位机拒绝")
+        except ValueError:
+            pass
+
+    dev.set_dps_output(True)
+    t = dev.get_dps_telemetry()
+    assert t["output_on"] is True
+
+    # 保护锁存：故障提示存在时不允许直接开输出/改目标；清除不会打开输出
+    dev.sim.fault, dev.sim.alert, dev.sim.output_on = 1, 1, False
+    t = dev.get_dps_telemetry()
+    assert t["fault"] == 1 and t["alert"] == 1 and "OVP" in t["alert_name"]
+    try:
+        dev.set_dps_output(True)
+        raise AssertionError("故障未清除时不应允许开输出")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_BUSY
+    dev.clear_dps_alert()
+    t = dev.get_dps_telemetry()
+    assert t["fault"] == 0 and t["alert"] == 0 and t["output_on"] is False
+
+    # 切离电源 APP 后，文件传输/升级命令被固件侧拒绝
+    dev.switch_app(PR.APP_AWG)
+    t = dev.get_dps_telemetry()
+    assert t["app"] == PR.APP_AWG and t["output_on"] is False
+    try:
+        dev.fs_write("/font/x.bin", 0, b"abc")
+        raise AssertionError("非主界面不应允许写文件")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_STATE, exc.status
+    try:
+        dev.require_home_app()
+        raise AssertionError("非主界面不应通过上位机门禁")
+    except PR.LinkError as exc:
+        assert "主界面" in str(exc)
+    if not dev.sim.maint:
+        assert dev.fs_list("/") is not None          # 浏览目录仍允许
+
+    # 回到主界面后门禁放行；校准 APP 不在远程可切换范围内
+    dev.switch_app(PR.APP_HOME)
+    dev.require_home_app()
+    status, _ = dev.request_raw(PR.CMD_APP_SWITCH, bytes([PR.APP_CAL]))
+    assert status == PR.ST_E_PARAM
+    dev.switch_app(PR.APP_POWER)
+    assert dev.get_dps_telemetry()["target_voltage_mv"] == 5000
+
+
+def _test_remote_apps() -> None:
+    dev = FakeDevice()
+    info = dev.get_info()
+    assert info["features"] & PR.FEATURE_APPS, info
+
+    # DSO 只读快照：任何 APP 都可读，但 app 字段标明实时归属
+    d = dev.get_dso_telemetry()
+    assert d["app"] == PR.APP_HOME and d["freq_hz"] == 1000, d
+    assert abs(d["duty_pct"] - 50.0) < 1e-9 and abs(d["vpp"] - 2.0) < 1e-9
+    assert abs(d["vmax"] - 1.0) < 1e-9 and abs(d["vmin"] + 1.0) < 1e-9
+    assert d["meas_valid"] and not d["clipped"] and d["sample_rate_hz"] == 600000
+    assert d["timing_ok"] == {"rise": True, "fall": True, "pos_width": True, "neg_width": True}
+    assert d["time_base_text"] == "200us" and d["v_div_text"] == "500mV"
+    dev.sim.dso_clipped = True
+    dev.sim.dso_paused = True
+    dev.sim.dso_timing_valid = 0x05
+    d = dev.get_dso_telemetry()
+    assert d["clipped"] and d["paused"]
+    assert d["timing_ok"]["rise"] and not d["timing_ok"]["fall"]
+    assert d["timing_ok"]["pos_width"] and not d["timing_ok"]["neg_width"]
+
+    # DSO 扩展远程控制：设置、暂停与暂停帧分段读取
+    dev.sim.dso_paused = False
+    dev.switch_app(PR.APP_DSO)
+    assert info["features"] & PR.FEATURE_REMOTE_EXT, info
+    dev.set_dso_settings(3, 2, 1, 1, 1)
+    d = dev.get_dso_telemetry()
+    assert d["time_base"] == 3 and d["v_div"] == 2, d
+    assert d["couple"] == 1 and d["edge"] == 1 and d["trigger_mode"] == 1, d
+    assert d["time_base_text"] == "10us" and d["v_div_text"] == "50mV"
+    try:
+        dev.capture_dso_frame()
+        raise AssertionError("运行中不应抓取暂停帧")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_STATE, exc.status
+    dev.set_dso_paused(True)
+    d = dev.get_dso_telemetry()
+    assert d["paused"], d
+    frame = dev.capture_dso_frame()
+    assert frame["total"] == 601 and len(frame["samples"]) == 601, frame
+    assert frame["samples"] == dev.sim.dso_frame
+    assert frame["time_base_text"] == "10us" and frame["v_div_text"] == "50mV"
+    assert frame["couple_text"] == "AC" and frame["edge_text"] == "下降沿"
+    assert frame["trigger_mode_text"] == "单次" and frame["time_base_s"] == 10e-6
+    assert abs(frame["time_span_s"] - 240e-6) < 1e-12
+    dev.set_dso_paused(False)
+    try:
+        dev.capture_dso_frame()
+        raise AssertionError("恢复运行后快照应失效")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_STATE, exc.status
+    dev.switch_app(PR.APP_AWG)
+    try:
+        dev.set_dso_settings(0, 0, 0, 0, 0)
+        raise AssertionError("不在 DSO 时不应允许设置")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_STATE, exc.status
+
+    dev.switch_app(PR.APP_HOME)
+    # 不在 AWG 时控制命令被设备拒绝
+    try:
+        dev.set_awg_output(True)
+        raise AssertionError("不在 AWG 时不应允许控制")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_STATE, exc.status
+
+    dev.switch_app(PR.APP_AWG)
+    a = dev.get_awg_telemetry()
+    assert a["app"] == PR.APP_AWG and not a["output_on"], a
+    assert a["wave"] == 0 and a["freq_hz"] == 1000 and a["duty_pct"] == 50
+    assert a["amp_mv"] == 1000 and a["bias_mv"] == 0 and a["wave_name"] == "正弦波形"
+    dev.awg_apply(2, 2500, 30, 2.5, -0.5)
+    a = dev.get_awg_telemetry()
+    assert a["wave"] == 2 and a["freq_hz"] == 2500 and a["duty_pct"] == 30
+    assert a["amp_mv"] == 2500 and a["bias_mv"] == -500, a
+    dev.set_awg_output(True)
+    assert dev.get_awg_telemetry()["output_on"] is True
+    for bad in ((14, 1000, 50, 1.0, 0.0), (0, 9, 50, 1.0, 0.0), (0, 50001, 50, 1.0, 0.0),
+                (0, 1000, 0, 1.0, 0.0), (0, 1000, 50, 5.0, 0.0), (0, 1000, 50, 1.0, -5.0)):
+        try:
+            dev.awg_apply(*bad)
+            raise AssertionError("越界 AWG 参数应当被上位机拒绝")
+        except ValueError:
+            pass
+    a = dev.get_awg_telemetry()
+    assert a["freq_hz"] == 2500 and a["output_on"] is True
+
+    # DMM 页面/HOLD/REL
+    dev.switch_app(PR.APP_DMM)
+    m = dev.get_dmm_telemetry()
+    assert m["app"] == PR.APP_DMM and m["page"] == 0 and m["page_name"] == "电压"
+    assert not m["hold"] and not m["rel_on"] and abs(m["value"] - 1.2345) < 1e-6
+    dev.set_dmm_hold(True)
+    assert dev.get_dmm_telemetry()["hold"] is True
+    dev.set_dmm_page(2)
+    m = dev.get_dmm_telemetry()
+    assert m["page"] == 2 and m["page_name"] == "电阻" and not m["hold"] and not m["rel_on"]
+    dev.toggle_dmm_rel()
+    assert dev.get_dmm_telemetry()["rel_on"] is True
+    dev.set_dmm_page(3)
+    m = dev.get_dmm_telemetry()
+    assert m["page"] == 3 and not m["hold"] and not m["rel_on"]
+    try:
+        dev.toggle_dmm_rel()
+        raise AssertionError("二极管页 REL 应被拒绝")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_BUSY
+    dev.sim.dmm_ol = True
+    dev.sim.dmm_short = True
+    dev.sim.dmm_value = 12.0
+    m = dev.get_dmm_telemetry()
+    assert m["ol"] and m["shorted"] and m["value"] == 12.0, m
+    for bad_page in (-1, 4):
+        try:
+            dev.set_dmm_page(bad_page)
+            raise AssertionError("越界 DMM 页面应当被拒绝")
+        except ValueError:
+            pass
+
+    # PD 遥测/请求/EPR 与在线门禁
+    dev.switch_app(PR.APP_PD)
+    p = dev.get_pd_telemetry()
+    assert p["app"] == PR.APP_PD and p["online"] and p["sel"] == 0, p
+    assert p["bits"]["pd"] and p["bits"]["epr_exist"] and p["bits"]["epr_active"]
+    assert p["input_voltage_mv"] == 12000 and p["input_current_ma"] == 1000
+    assert p["input_power_mw"] == 12000 and p["cur_limit_ma"] == 3000
+    dev.request_pd_voltage(5)
+    p = dev.get_pd_telemetry()
+    assert p["sel"] == 5 and p["sel_text"] == "28V" and p["pending"] and p["pending_mv"] == 28000
+    dev.sim.pd_pending = False
+    dev.sim.pd_status_raw = 0x0F
+    try:
+        dev.request_pd_voltage(5)
+        raise AssertionError("无 EPR 时 28V 应被设备拒绝")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_BUSY
+    dev.sim.pd_online = False
+    try:
+        dev.request_pd_voltage(0)
+        raise AssertionError("芯片离线时请求应被拒绝")
+    except PR.DeviceError as exc:
+        assert exc.status == PR.ST_E_BUSY
+    try:
+        dev.request_pd_voltage(6)
+        raise AssertionError("越界 PD 档位应当被上位机拒绝")
+    except ValueError:
+        pass
+
+    # 离开对应 APP 后所有控制命令都被固件拒绝（遥测仍可读）
+    dev.switch_app(PR.APP_HOME)
+    for fn, args in ((dev.set_awg_output, (True,)), (dev.awg_apply, (0, 1000, 50, 1.0, 0.0)),
+                     (dev.set_dmm_page, (0,)), (dev.set_dmm_hold, (True,)),
+                     (dev.toggle_dmm_rel, ()), (dev.request_pd_voltage, (0,))):
+        try:
+            fn(*args)
+            raise AssertionError("非目标 APP 不应允许控制")
+        except PR.DeviceError as exc:
+            assert exc.status == PR.ST_E_STATE, (fn.__name__, exc.status)
+    assert dev.get_dso_telemetry()["app"] == PR.APP_HOME
+    dev.require_home_app()
 
 if __name__ == "__main__":
     sys.exit(main())

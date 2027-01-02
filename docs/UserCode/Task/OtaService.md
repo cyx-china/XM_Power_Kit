@@ -19,7 +19,7 @@
 | `OTA_MAGIC` / `OTA_BOARD` | 宏 | `OtaService.h:35-36` | `"XMK7OTA1"` / `"XM_Power_Kit_V7"` |
 | `OTA_OP_UPGRADE` / `OTA_OP_ROLLBACK` | 宏 | `OtaService.h:40-41` | 1 / 2，REQ.BIN 的 `op` 字段 |
 | `OTA_HEAD_SIZE` | 宏 | `OtaService.h:34` | 80 |
-| `OTA_FEATURE_BITS` | 宏 | `OtaService.h:66` | `0x0001U`；**未被任何代码使用**（SYS_INFO 实际用 `SerialCoreTask.c:92` 的 `0x000F`） |
+| `OTA_FEATURE_BITS` | 宏 | `OtaService.h:66` | `0x0001U`；**未被任何代码使用**（SYS_INFO 实际用 `SerialCoreTask.c:102` 的 `0x000F`） |
 
 跨文件可见的全局变量：无。上传会话状态 `s_file` / `s_open` / `s_written` / `s_crc` / `s_head` / `s_reboot` 全是文件私有 static。
 
@@ -107,6 +107,6 @@
 - `ota_data` **不校验 `offset + count` 是否与 `s_head.image_size` 完全吻合**，只在 commit 时用 `s_written != s_head.image_size` 拦截，正常。
 - `ota_abort` 无论是否有会话都返回 `ST_OK`，且删 `FW.BIN` 失败被忽略。
 - （P0-10 已修）`ota_rollback` 现在会先 `verify_pkg_crc` 校验 `PREV.BIN` 的包头与全镜像 CRC，坏快照在应用侧就被拒绝（`ST_E_CRC`），不再让设备重启到 `BOOT_Txt_RollbackFail` 界面。
-- `OTA_FEATURE_BITS`（`OtaService.h:66`）定义了但没被引用；SYS_INFO 用的是 `SerialCoreTask.c:92` 的字面量 `0x000F`。
+- `OTA_FEATURE_BITS`（`OtaService.h:66`）定义了但没被引用；SYS_INFO 用的是 `SerialCoreTask.c:102` 的字面量 `0x000F`。
 - `write_bootok` 的 `ok.token = next_token() - 1U`（`OtaService.c:145`），即等于状态记录里的旧 token；与 `write_req` 用的 `next_token()`（+1）相差 1，bootloader 侧并不校验 token 所以无影响，但语义上容易误读。
 - 上位机 `V7上位机/ota.py:11` 的注释写「load_addr 目标地址固定 0x08008000」，与实际 `OTA_APP_ADDR = 0x08010000` 不符（代码用的是常量，不影响功能），属于注释陈旧。

@@ -27,15 +27,15 @@
 ## 1. P0：安全 / 数据 / 确定性故障（20 项）
 
 ### P0-01 ADC 时钟使能顺序错误（DPS / DMM / DSO 三处）
-- 位置：DpsCoreTask.c:1414-1451（DPS_ADC_Init）、DmmCoreTask.c:875-918（DMM_ADC_Init）、DsoCoreTask.c:1829-1895（DSO_ADC_Init）。
+- 位置：DpsCoreTask.c:1923-1960（DPS_ADC_Init）、DmmCoreTask.c:1509-1552（DMM_ADC_Init）、DsoCoreTask.c:1846-1912（DSO_ADC_Init）。
 - 问题：三处都在 HAL_ADC_Init / HAL_ADC_ConfigChannel 之后才 __HAL_RCC_ADC1_CLK_ENABLE()；三个 DeInit 又都关 ADC1 时钟。首次启动靠 CubeMX 已开时钟能工作，第二次进入 APP 时时钟已关，ADC 配置可能全部丢失。DSO 还先 dso_adc_config(&hadc1) 再开 ADC1 时钟，ADC2/3 同样先 config 后开时钟。
-- 状态：DSO 部分已修复——每次 `DSO_ADC_Init` 开头先打开 ADC1/2/3 时钟再配置（`DsoCoreTask.c:1838-1847`），`DSO_ADC_DeInit` 已移除手动关 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1902-1920`）；DPS/DMM 未核对。
+- 状态：DSO 部分已修复——每次 `DSO_ADC_Init` 开头先打开 ADC1/2/3 时钟再配置（`DsoCoreTask.c:1855-1864`），`DSO_ADC_DeInit` 已移除手动关 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1919-1937`）；DPS/DMM 未核对。
 - 建议：把 RCC 使能移到 HAL_ADC_Init 之前；DeInit 只在确认无其它使用者时关时钟，或干脆不在 APP 里关 ADC 时钟。三处统一成一个 hal_adc_clock_enable() 辅助函数。
 - 验收：DPS/DSO/DMM 各进入-退出-再进入 3 次，每次检查 ADC->CR1/CR2、SQR、SMPR 寄存器与首次一致；示波器看采样率与噪声底不变。
 - 风险：改动小，但必须上板；这是本次调研置信度最高的系统级缺陷。
 
 ### P0-02 FATFS 全局 fil / res / br 跨任务共享
-- 位置：InitTask.c:40 定义 FATFS fs; FIL fil; FRESULT res; UINT br;；os_handles.h:63 extern UINT br;；graphics.c:691 GFX_DrawImage 用全局 br；UserDefineManage.c 全程用全局 fil/res/br；SerialCoreTask.c:43/44/62 用局部变量遮蔽。
+- 位置：InitTask.c:40 定义 FATFS fs; FIL fil; FRESULT res; UINT br;；os_handles.h:63 extern UINT br;；graphics.c:691 GFX_DrawImage 用全局 br；UserDefineManage.c 全程用全局 fil/res/br；SerialCoreTask.c:47/48/69 用局部变量遮蔽。
 - 问题：参数保存、图片绘制、串口 BT 配置可能并发操作同一组 FATFS 对象与 br，互相覆盖返回值/字节数，轻则图片花屏，重则参数写坏。
 - 建议：FATFS 操作全部改为函数内局部 FIL/FRESULT/UINT；fs 本身可共享但每次 f_open/f_read/f_write 必须在同一把 FS 互斥锁内完成；删除 os_handles.h 的 extern br。
 - 验收：参数保存循环 + 图片轮播 + 串口配置并发压测 1 小时，无一次 f_read/f_write 返回值异常，参数 CRC 始终正确。
@@ -60,7 +60,7 @@
 - 验收：人为挂起 DpsCoreTask / 制造 HardFault，2s 内复位并记录复位原因；正常老化 24h 不复位。
 
 ### P0-06 Error_Handler 只闪灯不死机复位
-- 位置：Core/Src/main.c Error_Handler；调用点 DpsCoreTask.c:1430/1439/1447/1470、DmmCoreTask.c:889/898/906/914/937、DsoCoreTask.c:1776/1760/1832/1865。
+- 位置：Core/Src/main.c Error_Handler；调用点 DpsCoreTask.c:1939/1948/1956/1979、DmmCoreTask.c:1523/1530/1538/1546/1569、DsoCoreTask.c:1793/1777/1849/1882。
 - 问题：初始化失败后 toggle PC0 + HAL_Delay 死循环，设备挂着但不复位、不提示、不降级；看门狗若启用还会被死循环绕过（没有喂狗则会复位，但当前没有狗）。
 - 建议：Error_Handler 记录错误码到后备寄存器/Flash 日志，点亮红灯，延时后 NVIC_SystemReset()；可选进入安全模式（只开 USB/串口维护）。
 - 验收：逐个注入 ADC/I2C/Flash 初始化失败，设备均能在 3s 内复位并在下次启动报告上次错误码。
@@ -108,15 +108,15 @@
 - 验收：构造 512B 应答，上位机能收到或收到明确的分片/错误，不再超时。
 
 ### P0-14 DMM 二极管/电阻计算除零与 NaN
-- 位置：DmmCoreTask.c:709-760 Refresh_Diode；:464 dmm_res_compute。
+- 位置：DmmCoreTask.c:901-951 Refresh_Diode；:578 dmm_res_compute。
 - 问题：Diode_Vol == DMM_Res_R2K_Voltage 时分母为 0 → inf；0/0 → NaN；NaN 时 dio_short 可能保持上一次状态并格式化 NaN。电阻分母 v_ref-res_vol 也可为 0，autorange 只挡 NaN，显示层未挡 Inf。
 - 建议：计算前判断分母绝对值 < 1e-9 则标记“开路/超量程”；所有显示入口统一 isfinite 检查；二极管短路判定加迟滞。
 - 验收：开路、短路、0V、满量程四种输入，显示“OL/短路/0.000V”而不是 inf/NaN。
 
 ### P0-15 DSO 软件触发微调越界 1 字节（已修复）
-- 位置：DsoCoreTask.c:873-933 Software_Trigger_FineTune，当前签名显式接收 `len`，循环上下界按 `[1, len-2]` 钳制（`DsoCoreTask.c:886-891`）。
+- 位置：DsoCoreTask.c:890-950 Software_Trigger_FineTune，当前签名显式接收 `len`，循环上下界按 `[1, len-2]` 钳制（`DsoCoreTask.c:903-908`）。
 - 原问题：旧实现把 i 上界写死到 599 并访问 buffer[i+1]，i=599 时越界 1 字节；当时 center=300、search_range=125 上限 425 而不触发。
-- 修复：由 P0-15 改为按 `len` 推导上界并钳制（`DsoCoreTask.c:886-891`、`DsoCoreTask.c:897-898`）。
+- 修复：由 P0-15 改为按 `len` 推导上界并钳制（`DsoCoreTask.c:903-908`、`DsoCoreTask.c:914-915`）。
 - 验收建议保留：临时调大 search_range 做边界回归，确认不会越过 `len-2`。
 
 ### P0-16 AWG 波形库负向钳位是死代码
@@ -138,7 +138,7 @@
 - 验收：扫描模式下强制过压 1.2 倍，仍能在 100ms 内切断。
 
 ### P0-19 DPS 写 DAC 失败仍继续上电
-- 位置：DpsCoreTask.c:649 Dps_ResetOutputAndWriteDac，osMutexAcquire 失败会跳过写 DAC 但仍继续上电流程。
+- 位置：DpsCoreTask.c:852 Dps_ResetOutputAndWriteDac，osMutexAcquire 失败会跳过写 DAC 但仍继续上电流程。
 - 问题：DAC 可能保持上一次电压，上电瞬间输出未知电压。
 - 建议：写 DAC 失败直接中止上电、报错、保持继电器断开；把“DAC 已写”作为上电状态机的前置条件。
 - 验收：注入 I2C 忙/失败，输出继电器不闭合，界面显示“DAC 未就绪”。
@@ -167,7 +167,7 @@
 - P1-10 无 fault log / 复位原因记录。建议用 RTC 后备寄存器或 Flash 日志记录 HardFault 的 PC/LR/CFSR/HFSR、复位原因、上次任务。
 - P1-11 版本串只在 UserTask.h:35 SYS_VERSION_CODE / :36 VERSION_STR；Sys_Version[30] extern 于 gui_about.c:13。建议单一来源生成 version.h，构建时注入 git hash/日期，GUI/串口/OTA 共用。
 - P1-12 根目录无 .gitignore，build/、release/、截图、临时脚本长期未跟踪。建议补 .gitignore，保留 release/ 的发布说明但忽略产物。
-- P1-13 docs 的 DMM TIM8 频率写错（1166Hz/512ms），实际 20kHz、10ms/块、100 块/s。建议修 docs/UserCode/Task/DmmCoreTask.md 并注明推算过程。
+- P1-13（2027-01-02 已修复）docs 的 DMM TIM8 频率曾写成 1166Hz/512ms；实际 20kHz、10ms/块、100 块/s。已修 docs/UserCode/Task/DmmCoreTask.md 并同步约束 A21。
 - P1-14 boot.h:160 BOOT_PARAM_SCREEN_BRIGHT 定义但 bootloader 从未读取。建议删除或实现开机亮度。
 - P1-15 SerialProto_Feed 在 ISR 栈上声明 ProtoFrame_t（data[512]，约 520B）。建议改为静态/全局双缓冲，ISR 只做搬运，解析放任务。
 - P1-16 协议帧队列满时 osMessageQueuePut 0 超时静默丢帧。建议回 NAK/置 overflow 计数，上位机可重传。
@@ -175,11 +175,11 @@
 
 ### 2.2 DPS
 
-- P1-18 快速设置页永远高亮第 1 项：DpsCoreTask.c:1109 (i == 0) ? 0x75ff : 0x632c；quick_menu_handler DpsCoreTask.c:1365 同样用 sel==0 决定颜色，未用 current_option/previous_option。建议用 current_option 比较。
+- P1-18 快速设置页永远高亮第 1 项：DpsCoreTask.c:1629 (i == 0) ? 0x75ff : 0x632c；quick_menu_handler DpsCoreTask.c:1867 同样用 sel==0 决定颜色，未用 current_option/previous_option。建议用 current_option 比较。
 - P1-19 PID.c:213 if (cv_adjust_timer >= CV_ADJUST_INTERVAL)，CV_ADJUST_INTERVAL=0 条件恒真，限速分支失效。建议改 >=1 或删除死分支，明确 CV 调整节拍。
 - P1-20 PID.c SetTargetVoltage 末尾 osDelay(20)，编码器每格阻塞 UI 20ms。建议移除延时，由调用方按控制周期限速。
 - P1-21 PID_ResetOutput 清 PowerMode 但不清 cc_extend_mode / Target_Current_Prev，下次 CC 继承上次方向（约 10mA 偏置）。建议一并清零。
-- P1-22 开输出顺序 DpsCoreTask.c:665-674 与关机 80ms（:681-689）、Suspend 100ms（:1506）需与硬件手册核对；建议把时序参数集中为常量并加注释。
+- P1-22 开输出顺序 DpsCoreTask.c:878-899 与关机 80ms（:906-914）、Suspend 100ms（:2019）需与硬件手册核对；建议把时序参数集中为常量并加注释。
 - P1-23 曲线/主界面 CC 颜色不一致：0x869f/0xec10 vs 0xf980/0xef7d。建议提取 DPS_COLOR_CC/CV 常量，两处共用。
 - P1-24 快速设置项/预设电压电流读取用长三目链，新增项易漏。建议改成表驱动（索引→参数 id/格式/范围）。
 - P1-25 DPS_Calibrate.c:375 用 Current（α=0.02 慢滤波）判断带载，切换后 800ms 内未跟上。建议用瞬时值或快滤波（α=0.2）判断。
@@ -194,14 +194,14 @@
 
 ### 2.3 DSO
 
-- P1-34 Current_Original_Offset（DsoCoreTask.c:1068）按 V_div 手写映射 OSC_Original_*，未用 div_base[].magnify。建议表驱动，改档位自动生效。
+- P1-34 Current_Original_Offset（DsoCoreTask.c:1085）按 V_div 手写映射 OSC_Original_*，未用 div_base[].magnify。建议表驱动，改档位自动生效。
 - P1-35 ISR 与任务共享 software_offset/Is_conv_finish 等仅 volatile，无临界区。建议用短临界区或双缓冲/原子索引。
 - P1-36 time_base 1/2/5/10/20us 五档 sample_rate 都是 3200000，仅 stretch 不同；FFT 分辨率固定 3125Hz。建议文档写清“显示拉伸≠真实采样率”，或实现真实变速采样。
 - P1-37 DSO_Calibrate.c:272 voltage_div5 可能为 0（5 倍衰减读数 1.65V），除法 inf 直接写 OSC_Factor，无 cal_clamp_f。建议分母保护 + 系数范围校验。
 - P1-38 DSO_Calibrate X64 用 0.12V，ADC 约 0.013V/LSB，单点误差大。建议提高激励或做多点拟合。
 - P1-39 DSO 原点校准后不恢复 DDS 信号源状态。建议校准结束统一恢复输出/档位。
-- P1-40 顶栏清栏矩形与字体宽度硬编码（DsoCoreTask.c:805-816）。建议用字体度量函数计算。
-- P1-41 ~~DSO_ADC_DeInit 关 ADC1/2/3 时钟~~（已修复）：`DSO_ADC_DeInit` 已移除手动关闭 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1902-1920`）；退出 APP 再进入仍需重新全量配置并实机验收。
+- P1-40 顶栏清栏矩形与字体宽度硬编码（DsoCoreTask.c:822-833）。建议用字体度量函数计算。
+- P1-41 ~~DSO_ADC_DeInit 关 ADC1/2/3 时钟~~（已修复）：`DSO_ADC_DeInit` 已移除手动关闭 ADC2/ADC3 时钟的调用（`DsoCoreTask.c:1919-1937`）；退出 APP 再进入仍需重新全量配置并实机验收。
 - P1-42 grid_data[201][38] 7638B 常量可运行时画网格/压缩（见 P2-01），先确认网格样式是否需逐点查表。
 
 ### 2.4 DMM
@@ -214,17 +214,17 @@
 
 ### 2.5 AWG / 波形库
 
-- P1-48 WaveAttrTable 把 Wave_Triangle 绑定到 WaveGen_Sawtooth（AwgTask.c:245），只有占空比 50% 才是三角波。建议实现独立 WaveGen_Triangle，或 UI 标明“三角=50% 锯齿”。
+- P1-48 WaveAttrTable 把 Wave_Triangle 绑定到 WaveGen_Sawtooth（AwgTask.c:247），只有占空比 50% 才是三角波。建议实现独立 WaveGen_Triangle，或 UI 标明“三角=50% 锯齿”。
 - P1-49 WaveGen_CommonInit k<=65536 与 16 位 ARR 上限 65535 是“巧合正确”。建议显式处理 k==65536（ARR=65535 + 1 周期跳过）。
 - P1-50 噪声 s_noise_lo/hi 不随 bias 补偿，强偏置+大幅值时下限被钳 0，噪声均值偏移。建议在噪声生成时加 bias 并独立钳位。
 - P1-51 WaveGen_DC 固定 1000Hz 调 CommonInit，会改写 TIM7 ARR/s_cur_n。建议 DC 模式单独配置，不污染其它波形状态。
-- P1-52 主界面波形光标两端钳位（AwgTask.c:472/481），参数选择页循环（:545/551），交互不一致。建议统一为循环或统一为钳位。
-- P1-53 GenerateWave 返回值被忽略（AwgTask.c:430），Resume 同理（:822），失败仍显示输出开。建议检查返回值并回滚 UI 状态。
-- P1-54 6 个页面 handler 非 static 导出（AwgTask.c:268-273），无外部调用者。建议 static，减少符号与误用。
+- P1-52 主界面波形光标两端钳位（AwgTask.c:789/798），参数选择页循环（:863/869），交互不一致。建议统一为循环或统一为钳位。
+- P1-53 GenerateWave 返回值被忽略（AwgTask.c:537），Resume 同理（:1193），失败仍显示输出开。建议检查返回值并回滚 UI 状态。
+- P1-54 6 个页面 handler 非 static 导出（AwgTask.c:373-378），无外部调用者。建议 static，减少符号与误用。
 
 ### 2.6 PD
 
-- P1-55 第六个指示灯 AVS 绑 CH224A_ST_AVS_EXIST（PdTask.c:74），CH224A（非 Q）该位大概率恒 0。建议按芯片型号条件显示，或改绑可用状态位。
+- P1-55 第六个指示灯 AVS 绑 CH224A_ST_AVS_EXIST（PdTask.c:82），CH224A（非 Q）该位大概率恒 0。建议按芯片型号条件显示，或改绑可用状态位。
 - P1-56 pd_refresh 读电流失败即清 0（:277-281），提示从“PD 握手成功 3.0A”退化为“PD 握手成功”。建议保留上次值并显示 stale。
 - P1-57 s_volt_mv 静态表与 s_volts 重复，加档位易漏。建议单一表 + 编译期长度断言。
 - P1-58 请求后若实测电压本来就在目标附近，PD_PENDING 提前结束，“协商中”只亮约 200ms。建议加最小显示时间或状态机等待显式完成。
@@ -325,7 +325,7 @@
 - P2-39 应用只开 -Wall；建议加 -Wextra -Wshadow -Wformat=2 -Wundef，先清零 210 条告警。
 - P2-40 12 条 wave_generator “comparison always false” 是真实 bug 信号；建议修 P0-16 后把该文件加入 -Werror。
 - P2-41 PID.c:213 “comparison always true” 是逻辑 bug；建议修 P1-19 后加回归测试。
-- P2-42 变量遮蔽 4 处（DPS_Calibrate.c:749、DsoCoreTask.c:1009、SerialCoreTask.c:43/44/62、DmmCoreTask.c:568）；建议全部改名。
+- P2-42 变量遮蔽 4 处（DPS_Calibrate.c:749、DsoCoreTask.c:1026、SerialCoreTask.c:47/48/69、DmmCoreTask.c:711）；建议全部改名。
 - P2-43 unused parameter 多处；建议用 (void)param 或删参数，保持 -Wextra 干净。
 - P2-44 建议引入 clang-tidy/cppcheck（重点 bugprone-*、cert-*），先跑报告不阻断。
 - P2-45 建议协议 fuzz（SerialProto_Feed / boot_proto），覆盖长度、CRC、分片、超长。
@@ -507,10 +507,10 @@
 
 ## 附录 B：docs 已知错误（需修正）
 
-1. docs/UserCode/Task/DmmCoreTask.md 的 TIM8 频率：写成 1166Hz/512ms，实际 20kHz/10ms（PSC=0，ARR=7199，TIM8 时钟 144MHz）。
+1.（2027-01-02 已修复）docs/UserCode/Task/DmmCoreTask.md 的 TIM8 频率：旧文档写成 1166Hz/512ms，实际 20kHz/10ms（PSC=0，ARR=7199，TIM8 时钟 144MHz）。
 2. boot.h 的 sector 编号描述与 boot_state.c 不一致：实际 0/1/2=bootloader、3=状态、4~7=应用。
 3. font.c:31 注释“yahei 18号”实为 16x20 字库。
-4. DMM 电阻档注释与实现不符（DmmCoreTask.c:227 附近）。
+4. DMM 电阻档注释与实现不符（DmmCoreTask.c:292 附近）。
 
 ## 附录 C：本文未覆盖/需补充调研
 

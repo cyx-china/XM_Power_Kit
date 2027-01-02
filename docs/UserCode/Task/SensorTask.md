@@ -15,14 +15,14 @@
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
 | `Start_SensorTask` | 函数 | `SensorTask.c:55` | 任务主体，永不退出 |
-| `WakeUp` | 函数 | `SensorTask.c:155` / `UserTask.h:54` | 先复位休眠计时；若在休眠则关休眠并把亮度恢复到 `UserParam.Screen_Brightness` |
-| `Sensor_ResetIdleTimer` | 函数 | `SensorTask.c:151` / `UserTask.h:55` | 只把 `s_idle_start_tick` 拉到"现在"，**不改亮度** |
-| `Input_Voltage` | `volatile float` | `SensorTask.c:43` / `UserTask.h:45` | 输入电压 V，DPS/首页显示用 |
-| `Input_Current` | `volatile float` | `SensorTask.c:44` / `UserTask.h:46` | 输入电流 A |
-| `Input_Power` | `volatile float` | `SensorTask.c:45` / `UserTask.h:47` | 输入功率 W = U×I，软件相乘得到 |
-| `DCDC_Temperature` | `volatile float` | `SensorTask.c:41` / `UserTask.h:49` | DCDC 模块温度 ℃，单位换算由 `TMP102_ReadTemperature` 负责 |
-| `Fan_Duty_Cycle` | `volatile uint8_t` | `SensorTask.c:47` / `UserTask.h:51` | 当前风扇占空比 0~100，界面显示用 |
-| `IsSleeping` | `volatile bool` | `SensorTask.c:49` / `UserTask.h:53` | 休眠标志；注意 `gui_settings.c:214` 也会直接写它 |
+| `WakeUp` | 函数 | `SensorTask.c:155` / `UserTask.h:62` | 先复位休眠计时；若在休眠则关休眠并把亮度恢复到 `UserParam.Screen_Brightness` |
+| `Sensor_ResetIdleTimer` | 函数 | `SensorTask.c:151` / `UserTask.h:63` | 只把 `s_idle_start_tick` 拉到"现在"，**不改亮度** |
+| `Input_Voltage` | `volatile float` | `SensorTask.c:43` / `UserTask.h:53` | 输入电压 V，DPS/首页显示用 |
+| `Input_Current` | `volatile float` | `SensorTask.c:44` / `UserTask.h:54` | 输入电流 A |
+| `Input_Power` | `volatile float` | `SensorTask.c:45` / `UserTask.h:55` | 输入功率 W = U×I，软件相乘得到 |
+| `DCDC_Temperature` | `volatile float` | `SensorTask.c:41` / `UserTask.h:57` | DCDC 模块温度 ℃，单位换算由 `TMP102_ReadTemperature` 负责 |
+| `Fan_Duty_Cycle` | `volatile uint8_t` | `SensorTask.c:47` / `UserTask.h:59` | 当前风扇占空比 0~100，界面显示用 |
+| `IsSleeping` | `volatile bool` | `SensorTask.c:49` / `UserTask.h:61` | 休眠标志；注意 `gui_settings.c:214` 也会直接写它 |
 
 ## 三、函数表
 

@@ -19,6 +19,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "cmsis_os2.h"
 #include "lcd_draw_api.h"
@@ -477,25 +478,25 @@ static void pd_show_notice(const char *text) {
     pd_update_status_text();
 }
 
-static void pd_apply(void) {
+static bool pd_apply(void) {
     CH224A_VoltTypeDef volt = s_volts[s_sel];
 
     if (!s_online) {
         pd_show_notice("未检测到 CH224A");
         StartBeezer(0);
-        return;
+        return false;
     }
 
     if ((volt == CH224A_VOLT_28V) && ((s_status_raw & CH224A_ST_EPR_EXIST) == 0U)) {
         pd_show_notice("适配器不支持 EPR 28V");
         StartBeezer(0);
-        return;
+        return false;
     }
 
     if (CH224A_RequestVoltage(volt) != HAL_OK) {
         pd_show_notice("请求失败，检查连接");
         StartBeezer(0);
-        return;
+        return false;
     }
 
     s_pending = 1;
@@ -504,6 +505,110 @@ static void pd_apply(void) {
     s_txt_status[0] = 0;            /* 强制重画状态行 */
     pd_update_status_text();
     StartBeezer(0);
+    return true;
+}
+
+/************************ 远程遥测与远程控制 ************************/
+/* 单槽邮箱：0 空闲，1 待本任务取走，2 执行中，3 已执行待提交方取结果。
+ * 请求电压会真实改变 CH224A 诱骗档位，且退出 APP 后仍保持；只在 RunningApp==APP_PD 的本任务执行。 */
+#define PD_REMOTE_WAIT_MS   800U
+#define PD_REMOTE_START_MS  200U
+
+static volatile uint8_t s_pd_remote_state = 0U;
+static volatile uint8_t s_pd_remote_idx = 0U;
+static volatile uint8_t s_pd_remote_ok = 0U;
+
+static void Pd_Remote_Abort(void) {
+    __disable_irq();
+    s_pd_remote_state = 0U;
+    __enable_irq();
+}
+
+/**
+ * @brief 读 PD APP 当前状态与输入测量值（只读快照，不发起/改变电压请求）
+ */
+void PD_Remote_GetStatus(PdRemoteStatus_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->app = (uint8_t) RunningApp;
+    out->online = s_online ? 1U : 0U;
+    out->sel = s_sel;
+    out->pending = s_pending ? 1U : 0U;
+    out->status_raw = s_status_raw;
+    out->cur_limit_ma = s_cur_limit_ma;
+    out->pending_mv = s_pending_mv;
+    out->input_voltage_mv = (int32_t) lroundf(Input_Voltage * 1000.0f);
+    out->input_current_ma = (int32_t) lroundf(Input_Current * 1000.0f);
+    out->input_power_mw = (int32_t) lroundf(Input_Power * 1000.0f);
+}
+
+/** @brief 远程请求 PD 档位（0=5V 1=9V 2=12V 3=15V 4=20V 5=28V），等价设备面板 SET */
+bool PD_Remote_Request(uint8_t volt_index) {
+    if (volt_index >= PD_VOLT_NUM || RunningApp != APP_PD) {
+        return false;
+    }
+    uint32_t start = osKernelGetTickCount();
+    __disable_irq();
+    if (s_pd_remote_state != 0U) {
+        __enable_irq();
+        return false;
+    }
+    s_pd_remote_idx = volt_index;
+    s_pd_remote_state = 1U;
+    __enable_irq();
+    for (;;) {
+        uint8_t state = s_pd_remote_state;
+        uint32_t elapsed = osKernelGetTickCount() - start;
+        if (state == 3U) {
+            bool ok = (s_pd_remote_ok != 0U);
+            __disable_irq();
+            if (s_pd_remote_state == 3U) {
+                s_pd_remote_state = 0U;
+            }
+            __enable_irq();
+            return ok;
+        }
+        if (RunningApp != APP_PD || state == 0U ||
+            (state == 1U && elapsed > PD_REMOTE_START_MS) || elapsed > PD_REMOTE_WAIT_MS) {
+            __disable_irq();
+            if (s_pd_remote_state == state) {
+                s_pd_remote_state = 0U;
+            }
+            __enable_irq();
+            return false;
+        }
+        osDelay(1U);
+    }
+}
+
+static void Pd_Remote_Service(void) {
+    uint8_t idx;
+    if (s_pd_remote_state != 1U) {
+        return;
+    }
+    __disable_irq();
+    idx = s_pd_remote_idx;
+    s_pd_remote_state = 2U;
+    __enable_irq();
+
+    bool ok = false;
+    if (RunningApp == APP_PD && idx < PD_VOLT_NUM) {
+        if (s_sel != idx) {
+            uint8_t old_sel = s_sel;
+            s_sel = idx;
+            pd_chip_anim_start((int) old_sel, (int) idx, osKernelGetTickCount());
+        }
+        ok = pd_apply();
+    }
+
+    __disable_irq();
+    if (s_pd_remote_state == 2U) {
+        s_pd_remote_ok = ok ? 1U : 0U;
+        s_pd_remote_state = 3U;
+    }
+    __enable_irq();
 }
 
 static void pd_key_handler(KeyEventMsg_t msg) {
@@ -512,7 +617,7 @@ static void pd_key_handler(KeyEventMsg_t msg) {
     } else if ((msg.key == KEY_UP) || (msg.event == ENCODER_EVENT_LEFT) || (msg.event == ENCODER_EVENT_PRESS_LEFT)) {
         pd_select(-1);
     } else if (((msg.key == KEY_SET) || (msg.key == KEY_ENCODER)) && (msg.event == KEY_EVENT_CLICK)) {
-        pd_apply();
+        (void) pd_apply();
     } else if ((msg.key == KEY_MODE) && (msg.event == KEY_EVENT_CLICK || msg.event == KEY_EVENT_LONG_PRESS)) {
         pd_go_home();
     } else if ((msg.key == KEY_ENCODER) && (msg.event == KEY_EVENT_LONG_PRESS)) {
@@ -548,6 +653,7 @@ void Start_PdTask(void *argument) {
         if (osMessageQueueGet(KeyEventQueueHandle, &msg, NULL, 20U) == osOK) {
             pd_key_handler(msg);
         }
+        Pd_Remote_Service();
 
         pd_chip_anim_tick(osKernelGetTickCount());
         pd_status_anim_tick(osKernelGetTickCount());
@@ -560,11 +666,13 @@ void Start_PdTask(void *argument) {
 }
 
 void Suspend_PdTask(void) {
+    Pd_Remote_Abort();
     Suspend_IndevDetectTask();
     osThreadSuspend(PdTaskHandle);
 }
 
 void Resume_PdTask(void) {
+    Pd_Remote_Abort();
     /* 重新进 APP：重探一次芯片（拔插过适配器也能刷到新状态），整页重画 */
     s_pending = 0;
     s_pending_mv = 0;

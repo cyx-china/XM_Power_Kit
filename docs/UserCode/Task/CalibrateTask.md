@@ -15,9 +15,9 @@
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
 | `Start_CalibrateTask` | 函数 | `CalibrateTask.c:249` | 任务体：自挂起 → 10 ms 轮询按键队列 + 每 100 ms 刷新当前页 |
-| `Suspend_CalibrateTask` | 函数 | `CalibrateTask.c:287` / `UserTask.h:139` | 先挂起 `IndevDetectTask` 再挂起自己 |
-| `Resume_CalibrateTask` | 函数 | `CalibrateTask.c:293` / `UserTask.h:140` | 画主界面 → `osDelay(150)` → 恢复自己 → 恢复 `IndevDetectTask` |
-| `Calibrate_ReturnToMain` | 函数 | `CalibrateTask.c:277` / `UserTask.h:143` | 各校准子模块的"返回"入口：回到 `PAGE_MAIN`、光标归位、重画、恢复输入检测 |
+| `Suspend_CalibrateTask` | 函数 | `CalibrateTask.c:287` / `UserTask.h:259` | 先挂起 `IndevDetectTask` 再挂起自己 |
+| `Resume_CalibrateTask` | 函数 | `CalibrateTask.c:293` / `UserTask.h:260` | 画主界面 → `osDelay(150)` → 恢复自己 → 恢复 `IndevDetectTask` |
+| `Calibrate_ReturnToMain` | 函数 | `CalibrateTask.c:277` / `UserTask.h:263` | 各校准子模块的"返回"入口：回到 `PAGE_MAIN`、光标归位、重画、恢复输入检测 |
 | `cal_main_page_handler` | 函数 | `CalibrateTask.c:197` | 主界面按键处理（非 static，头文件 `CalibrateTask.c:42` 声明） |
 | `CAL_current_page` / `CAL_previous_page` | `CAL_AppPage_t` | `CalibrateTask.c:57`–`58` | 当前/上一页；子模块通过修改 `CAL_current_page` 让 `Calibrate_ReturnToMain` 之外的分发生效 |
 | `CAL_main_page_cursor_current` / `_past` | `MainPageCursor_e` | `CalibrateTask.c:81`–`82` | 主界面卡片光标 |

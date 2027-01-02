@@ -27,10 +27,15 @@ from PyQt5.QtWidgets import (
 
 import params as P
 from device import list_ports
-from protocol import PROTO_VER, FEATURE_MAINT
+from protocol import (PROTO_VER, FEATURE_MAINT, FEATURE_APPS, FEATURE_REMOTE_EXT,
+                      ALERT_NAMES, FAULT_NAMES)
+from ui_apps import AwgView, DmmView, PdView
+from ui_dso import DsoView
+from ui_dps import DpsView
 from ui_files import FileBrowser
 from ui_ota import OtaView
 from ui_params import ParamView
+from ui_remote import RemoteMonitorView
 from worker import Worker
 
 BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]
@@ -57,6 +62,10 @@ QPushButton:disabled { color: #585b70; border-color: #313244; }
 QPushButton#PrimaryButton { background-color: #7aa2f7; color: #1e1e2e; font-weight: bold; }
 QPushButton#PrimaryButton:hover { background-color: #89b4fa; }
 QPushButton#PrimaryButton:disabled { background-color: #45475a; color: #7f849c; }
+QSlider::groove:horizontal { height: 6px; background: #313244; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: #7aa2f7; border-radius: 3px; }
+QSlider::handle:horizontal { background: #cdd6f4; width: 14px; margin: -5px 0; border-radius: 7px; }
+QSlider::handle:horizontal:hover { background: #89b4fa; }
 QLineEdit, QComboBox, QSpinBox { background-color: #2d2d3f; border: 1px solid #3b3b54;
                                  border-radius: ${r1}px; padding: ${i1}px ${i2}px; }
 QLineEdit:focus, QComboBox:focus { border: 1px solid #7aa2f7; }
@@ -142,6 +151,7 @@ class MainWindow(QMainWindow):
         self.device_info = {}
         self.connected = False
         self.maintenance = False
+        self._dps_alarm = None
 
         self._scale = 0.0
         self._scale_timer = QTimer(self)    # 拖拽窗口时延时重算，避免每个像素都重建样式
@@ -202,10 +212,23 @@ class MainWindow(QMainWindow):
         self.view_files = FileBrowser()
         self.view_ota = OtaView()
         self.view_info = self._build_info_tab()
+        self.view_dps = DpsView()
+        self.view_dso = DsoView()
+        self.view_awg = AwgView()
+        self.view_dmm = DmmView()
+        self.view_pd = PdView()
+        self.view_remote = RemoteMonitorView([
+            ("dps", "数控电源", self.view_dps),
+            ("dso", "示波器", self.view_dso),
+            ("awg", "任意波发生器", self.view_awg),
+            ("dmm", "万用表", self.view_dmm),
+            ("pd", "USB PD", self.view_pd),
+        ])
         self.tabs.addTab(self.view_params, "参数配置")
         self.tabs.addTab(self.view_files, "文件管理")
         self.tabs.addTab(self.view_ota, "固件升级")
         self.tabs.addTab(self.view_info, "设备信息")
+        self.tabs.addTab(self.view_remote, "远程监控")
         root.addWidget(self.tabs, 1)
 
         self.setCentralWidget(central)
@@ -285,6 +308,50 @@ class MainWindow(QMainWindow):
         self.worker.sig_progress.connect(self._on_progress)
         self.worker.sig_ota_info.connect(self.view_ota.set_info)
         self.worker.sig_done.connect(self._on_done)
+        self.worker.sig_dps.connect(self._on_dps_telemetry)
+        self.worker.sig_dps_link.connect(self.view_dps.set_link)
+        self.worker.sig_record.connect(self.view_dps.set_record_state)
+        self.worker.sig_app_telem.connect(self._on_app_telem)
+        self.worker.sig_dso_frame.connect(self.view_dso.set_frame)
+        self.worker.sig_dps_live_stopped.connect(self.view_dps.stop_live)
+
+        self.view_dps.sig_switch_app.connect(
+            lambda app: self.worker.submit("app_switch", "app_switch", app))
+        self.view_dps.sig_set_target.connect(
+            lambda v, i: self.worker.submit("dps_set", "dps_set", v, i))
+        self.view_dps.sig_output.connect(
+            lambda on: self.worker.submit("dps_output", "dps_output", on))
+        self.view_dps.sig_clear_alert.connect(
+            lambda: self.worker.submit("dps_clear", "dps_clear"))
+        self.view_dps.sig_record_start.connect(
+            lambda path: self.worker.submit("record_start", "record_start", path))
+        self.view_dps.sig_record_stop.connect(
+            lambda: self.worker.submit("record_stop", "record_stop"))
+        self.view_dps.sig_live_target.connect(self.worker.set_live_target)
+
+        for view in (self.view_dso, self.view_awg, self.view_dmm, self.view_pd):
+            view.sig_switch_app.connect(
+                lambda app: self.worker.submit("app_switch", "app_switch", app))
+        self.view_awg.sig_awg_apply.connect(
+            lambda wave, freq, duty, amp, bias: self.worker.submit(
+                "awg_apply", "awg_apply", wave, freq, duty, amp, bias))
+        self.view_awg.sig_awg_output.connect(
+            lambda on: self.worker.submit("awg_output", "awg_output", on))
+        self.view_dmm.sig_dmm_page.connect(
+            lambda page: self.worker.submit("dmm_page", "dmm_page", page))
+        self.view_dmm.sig_dmm_hold.connect(
+            lambda hold: self.worker.submit("dmm_hold", "dmm_hold", hold))
+        self.view_dmm.sig_dmm_rel.connect(
+            lambda: self.worker.submit("dmm_rel", "dmm_rel"))
+        self.view_pd.sig_pd_request.connect(
+            lambda idx: self.worker.submit("pd_request", "pd_request", idx))
+        self.view_dso.sig_dso_settings.connect(
+            lambda tb, vd, cp, ed, tm: self.worker.submit(
+                "dso_set", "dso_set", tb, vd, cp, ed, tm))
+        self.view_dso.sig_dso_pause.connect(
+            lambda paused: self.worker.submit("dso_pause", "dso_pause", paused))
+        self.view_dso.sig_dso_wave.connect(
+            lambda: self.worker.submit("dso_wave", "dso_wave"))
 
         self.btn_refresh_ports.clicked.connect(self.refresh_ports)
         self.btn_connect.clicked.connect(self._toggle_connect)
@@ -319,6 +386,69 @@ class MainWindow(QMainWindow):
             lambda: (self.view_ota.set_busy(True),
                      self.worker.submit("ota_rollback", "ota_rollback")))
         self.view_ota.request_cancel.connect(self.worker.cancel_current)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.view_remote.page_changed.connect(self._on_remote_page_changed)
+        self._on_tab_changed(self.tabs.currentIndex())
+
+    # ------------------------------------------------------------ 连接
+    def _on_tab_changed(self, index: int) -> None:
+        widget = self.tabs.widget(index)
+        key = self.view_remote.current_key() if widget is self.view_remote else "other"
+        self.worker.set_active_tab(key)
+
+    def _on_remote_page_changed(self, key: str) -> None:
+        if self.tabs.currentWidget() is self.view_remote:
+            self.worker.set_active_tab(key)
+
+    def _on_dps_telemetry(self, t) -> None:
+        self.view_dps.update_telemetry(t)
+        if not t or not t.get("valid"):
+            self._dps_alarm = None
+            return
+        alert = int(t.get("alert", 0))
+        fault = int(t.get("fault", 0))
+        alarm = (alert, fault)
+        if alert == 0 and fault == 0:
+            self._dps_alarm = None
+            return
+        # 锁存故障优先去重：保护提示消失但故障仍锁存时不重复弹窗
+        alarm_key = ("fault", fault) if fault else ("alert", alert)
+        if alarm_key != self._dps_alarm:
+            self._dps_alarm = alarm_key
+            QTimer.singleShot(0, lambda a=alarm: self._show_dps_alarm(a))
+
+    def _show_dps_alarm(self, alarm) -> None:
+        alert, fault = alarm
+        if alert:
+            what = ALERT_NAMES.get(alert, "提示码 %d" % alert)
+        else:
+            what = FAULT_NAMES.get(fault, "故障码 %d" % fault)
+        extra = ""
+        if fault and alert and FAULT_NAMES.get(fault) != what:
+            extra = "\n锁存故障码：%s。" % FAULT_NAMES.get(fault, "故障码 %d" % fault)
+        QMessageBox.warning(
+            self, "设备保护提醒",
+            "设备触发保护/提示：%s。%s\n\n"
+            "设备已按自身保护逻辑处理，输出不会自动恢复。请先排查负载、输入电源和设定值；"
+            "确认安全后，在「远程监控 → 数控电源」点击「清除故障提示」，再单独点击「开启输出」。\n\n"
+            "本次提醒只弹出一次；故障未清除期间不会重复弹出。" % (what, extra))
+
+    def _on_app_telem(self, key: str, data) -> None:
+        view = {"dso": self.view_dso, "awg": self.view_awg,
+                "dmm": self.view_dmm, "pd": self.view_pd}.get(key)
+        if view is not None:
+            view.update_telemetry(data)
+
+    def _update_app_views(self) -> None:
+        features = int(self.device_info.get("features", 0)) if self.connected else 0
+        supported = bool(self.connected and not self.maintenance and (features & FEATURE_APPS))
+        reason = ""
+        if self.connected and not self.maintenance and not supported:
+            reason = "设备固件不支持 APP 遥测/远程控制（缺少 0x0040 特性位），请先升级设备固件"
+        for view in (self.view_dso, self.view_awg, self.view_dmm, self.view_pd):
+            view.set_connected(self.connected, self.maintenance, supported, reason)
+        self.view_dso.set_remote_ext_supported(
+            bool(self.connected and not self.maintenance and (features & FEATURE_REMOTE_EXT)))
 
     # ------------------------------------------------------------ 连接
     def refresh_ports(self) -> None:
@@ -374,6 +504,8 @@ class MainWindow(QMainWindow):
         self.view_params.set_busy(not ok)
         self.view_files.set_connected(ok)
         self.view_ota.set_connected(ok)
+        self.view_dps.set_connected(ok and not self.maintenance)
+        self._update_app_views()
         self.btn_bt_apply.setEnabled(ok and not self.maintenance)
         for b in (self.btn_reboot, self.btn_sync_fs):
             b.setEnabled(ok)
@@ -385,6 +517,9 @@ class MainWindow(QMainWindow):
         self.view_ota.set_mode(maint)
         self.tabs.setTabEnabled(0, not maint)
         self.tabs.setTabText(0, "参数配置（维护模式）" if maint else "参数配置")
+        self.tabs.setTabEnabled(4, not maint)
+        self.view_dps.set_connected(self.connected and not maint)
+        self._update_app_views()
         self.btn_bt_apply.setEnabled(self.connected and not maint)
         if maint:
             self.status_label.setText("设备处于 bootloader 维护模式：可升级固件、管理文件")
@@ -392,6 +527,7 @@ class MainWindow(QMainWindow):
     def _on_info(self, info: dict) -> None:
         self.device_info = info
         self._on_maintenance(bool(info.get("features", 0) & FEATURE_MAINT))
+        self._update_app_views()
         self.info_labels["firmware"].setText(info.get("firmware", "—"))
         self.info_labels["proto"].setText("v%d (上位机 v%d)" % (info.get("proto", 0), PROTO_VER))
         if self.maintenance:
@@ -437,6 +573,18 @@ class MainWindow(QMainWindow):
         if tag in ("ota", "ota_rollback"):
             self.view_ota.end_transfer()
             self.view_ota.set_busy(False)
+        if tag == "dps_set" and ok:
+            self.view_dps.mark_target_applied()
+        if tag == "dso_set" and ok:
+            self.view_dso.mark_settings_applied()
+        if tag == "dso_wave":
+            self.view_dso.set_frame_loading(False)
+        if tag == "awg_apply" and ok:
+            self.view_awg.mark_applied()
+        elif tag == "dmm_page" and ok:
+            self.view_dmm.mark_page_applied()
+        elif tag == "pd_request" and ok:
+            self.view_pd.mark_requested()
         if not ok:
             self.status_label.setText("失败：%s" % message)
             if tag == "ota_info":
@@ -539,6 +687,7 @@ class MainWindow(QMainWindow):
         self.view_params.apply_scale(scale)
         self.view_files.apply_scale(scale)
         self.view_ota.apply_scale(scale)
+        self.view_remote.apply_scale(scale)
 
     def _apply_widths(self, scale: float) -> None:
         def px(base: float, minimum: int = 40) -> int:

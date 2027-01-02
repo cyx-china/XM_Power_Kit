@@ -15,9 +15,9 @@ Suspend 里关闭，保证同一时刻只有一个消费者。
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
 | `Start_IndevDetectTask` | 函数 | `IndevDetectTask.c:32` | 任务入口；`freertos.c:355` 创建，栈 128×4B，`osPriorityNormal4` |
-| `StartBeezer` | 函数 | `UserTask.h:121`，定义 `IndevDetectTask.c:75` | 请求蜂鸣；`time_ms=0` 表示用 `UserParam.Beezer_Time`，否则按传入值 |
-| `Suspend_IndevDetectTask` | 函数 | `UserTask.h:123`，定义 `IndevDetectTask.c:81` | 关扫描并复位按键/编码器状态 |
-| `Resume_IndevDetectTask` | 函数 | `UserTask.h:124`，定义 `IndevDetectTask.c:87` | 开扫描并复位按键/编码器状态 |
+| `StartBeezer` | 函数 | `UserTask.h:129`，定义 `IndevDetectTask.c:75` | 请求蜂鸣；`time_ms=0` 表示用 `UserParam.Beezer_Time`，否则按传入值 |
+| `Suspend_IndevDetectTask` | 函数 | `UserTask.h:131`，定义 `IndevDetectTask.c:81` | 关扫描并复位按键/编码器状态 |
+| `Resume_IndevDetectTask` | 函数 | `UserTask.h:132`，定义 `IndevDetectTask.c:87` | 开扫描并复位按键/编码器状态 |
 | `IsIndevDetectTaskRunnin` | `bool`（**非 static**） | `IndevDetectTask.c:29` | 扫描总开关；头文件未声明，跨文件不可见 |
 | `KeyEventQueueHandle` | 队列句柄 | `os_handles.h:56` | 深度 **8**（`freertos.c:321`），元素 `KeyEventMsg_t`（2 字节） |
 | `BeezerQueueHandle` | 队列句柄 | `os_handles.h:57` | 深度 **8**（`freertos.c:324`），元素 `uint16_t` |

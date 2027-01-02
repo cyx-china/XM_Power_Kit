@@ -33,10 +33,10 @@ I2C 传感器在线数、参数表大小、剩余堆），从"关于"页按 下�
 
 | 行 | 标签 | 内容 | 来源 |
 |---|---|---|---|
-| 0 | 固件 | `VERSION_STR`（"Rel.0017"） | `UserTask.h:36` |
+| 0 | 固件 | `VERSION_STR`（"Rel.0018"） | `UserTask.h:36` |
 | 1 | 编译 | `__DATE__` | 编译器宏 |
 | 2 | UID | `%08lX%08lX` 的 `HAL_GetUIDw1()` + `HAL_GetUIDw2()` | MCU 96 位唯一 ID 的后两组字 |
-| 3 | Flash | `已用.MB/总量.MB 百分比%` | `FileService_GetCapacity(&total_kb, &free_kb)`（SerialCoreTask.h:136）；取不到容量时全 0 |
+| 3 | Flash | `已用.MB/总量.MB 百分比%` | `FileService_GetCapacity(&total_kb, &free_kb)`（SerialCoreTask.h:201）；取不到容量时全 0 |
 | 4 | 校准 | `N/4 SET` | `diag_cal_count()` |
 | 5 | 传感器 | `N/3` | `diag_probe_i2c()` |
 | 6 | 参数 | `N/MB`（实为 `Param_Number` 个 / `PARAM_TOTAL_BYTES` 字节） | `UserDefineManage.h:95` 的宏 |

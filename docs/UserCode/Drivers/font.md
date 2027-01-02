@@ -39,7 +39,7 @@
 | `yahei24x24` | `font.c:645` | 24x24 | 7 | `0:/font/yahei24x24.bin` | 少量汉字（标题） |
 | `NotoMono10x14` | `font.c:673` | 10x14 | 16 | `0:/font/NotoMono10x14.bin` | 16 个字符 |
 | `Mono5x7` | `font.c:717` | 5x7 | 32 | `0:/font/Mono5x7.bin` | `0123456789.VAWmk` + 追加 `MXINGRS-~` + `TFP+sun`；DPS 曲线当前值小标签、DSO 叠层（VMAX/VMIN/VAVG/VRMS/TR/TF/+PW/-PW，时间单位 ns/us/ms/s） |
-| `pd_text` | `font.c:762` | 16x16 | 134 | `0:/font/pd_text.bin` | PD APP 专用：ASCII + 界面汉字（`PdTask.c:65`） |
+| `pd_text` | `font.c:762` | 16x16 | 134 | `0:/font/pd_text.bin` | PD APP 专用：ASCII + 界面汉字（`PdTask.c:68`） |
 | `ui_text` | `ui_fonts.c:55` | 16x20 | 200 | `0:/font/ui_text.bin` | GUI 正文：ASCII 0x20~0x7E + `‰↑、万于交京件介传余使保信入全关准出分剩动参取号含启器回图在地块堆备复失存定容小屏左已幕度开恒息感扌执换数断时显校比波流消温源满现用电百确示系统编置群岛翻自色蜂行表认设译败转输还进速部量铃长闭音风默？` |
 | `ui_title` | `ui_fonts.c:62` | 16x28 | 11 | `0:/font/ui_title.bin` | 标题 "XM Power Kit" 用到的 11 个字符 |
 | `ui_mono` | `ui_fonts.c:90` | 9x16 | 95 | `0:/font/ui_mono.bin` | 版本号/网址/QQ 等 ASCII |

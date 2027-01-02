@@ -37,7 +37,7 @@
 | M4 | 字模缓存 32 项 / 8KB，按 LRU + `memmove` 紧凑淘汰 | `graphics.c:24-27/783-820` |
 | M5 | 字体/图片文件句柄常驻槽 10 个，FATFS 总打开文件数 `FF_FS_LOCK=16`，留给参数文件/OTA/文件服务仅约 6 个 | `graphics.c:18`、`FATFS/ffconf.h:60` |
 | M6 | 绘图命令池 16 块静态块（不再 malloc），字符串缓冲 48B / 实存 47B | `lcd_draw_api.c:17-27` |
-| M7 | `GFX_DrawCommand_t` 是刻意压缩内存的结构（坐标打包成 `(x<<16)|y`、`param1/param2` 复用、`DRAW_DATA` 复用 `color` 存长度），**不要为可读性加字段** | `UserTask.h:71-84`、`lcd_draw_api.c:199-203` |
+| M7 | `GFX_DrawCommand_t` 是刻意压缩内存的结构（坐标打包成 `(x<<16)|y`、`param1/param2` 复用、`DRAW_DATA` 复用 `color` 存长度），**不要为可读性加字段** | `UserTask.h:81-92`、`lcd_draw_api.c:199-203` |
 | M8 | RTOS 内存池放 CCMRAM（`0x10000000`），CCM 不能被 DMA 访问，DMA 缓冲不能放进去 | `STM32F407xx_FLASH.ld:154-161` |
 
 ## 四、语法/接口硬约定

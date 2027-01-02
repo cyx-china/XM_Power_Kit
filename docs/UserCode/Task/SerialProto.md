@@ -10,8 +10,8 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `SerialProto_Feed(LinkId_t, const uint8_t *, uint32_t)` | 函数 | `SerialCoreTask.h:123` | 字节流入口，**可在中断中调用**；每条链路独立重组 |
-| `SerialProto_Send(LinkId_t, uint8_t cmd, uint8_t seq, const uint8_t *, uint16_t)` | 函数 | `SerialCoreTask.h:124` | 组帧并发送，**仅任务上下文**（用静态 `s_tx`） |
+| `SerialProto_Feed(LinkId_t, const uint8_t *, uint32_t)` | 函数 | `SerialCoreTask.h:188` | 字节流入口，**可在中断中调用**；每条链路独立重组 |
+| `SerialProto_Send(LinkId_t, uint8_t cmd, uint8_t seq, const uint8_t *, uint16_t)` | 函数 | `SerialCoreTask.h:189` | 组帧并发送，**仅任务上下文**（用静态 `s_tx`） |
 | `Boot_Proto_OnFrame(const ProtoFrame_t *)` | 函数（bootloader 提供） | `SerialProto.c:22` 的 extern、`Bootloader/boot_proto.c:179` 定义 | `BOOTLOADER` 编译时每帧直接回调这里 |
 
 跨文件可见的全局变量：无。重组器 `s_asm[LINK_NUM]` 与发送缓冲 `s_tx[PROTO_FRAME_MAX]` 都是 static。

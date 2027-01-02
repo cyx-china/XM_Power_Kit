@@ -13,9 +13,9 @@
 
 | 符号 | 类型 | 声明位置 | 说明 |
 |---|---|---|---|
-| `Start_GuiTask` | 函数 | `UserTask.h:127`，定义 `gui_task.c:70` | 任务入口；`freertos.c:349` 创建，栈 512×4B，`osPriorityNormal` |
-| `Suspend_GuiTask` | 函数 | `UserTask.h:128`，定义 `gui_task.c:92` | 关输入扫描 + 自挂起；由 PageSelectTask 调用 |
-| `Resume_GuiTask` | 函数 | `UserTask.h:129`，定义 `gui_task.c:97` | 清队列、设屏蔽窗口、开扫描、恢复、重绘；由 PageSelectTask 调用 |
+| `Start_GuiTask` | 函数 | `UserTask.h:135`，定义 `gui_task.c:70` | 任务入口；`freertos.c:349` 创建，栈 512×4B，`osPriorityNormal` |
+| `Suspend_GuiTask` | 函数 | `UserTask.h:136`，定义 `gui_task.c:92` | 关输入扫描 + 自挂起；由 PageSelectTask 调用 |
+| `Resume_GuiTask` | 函数 | `UserTask.h:137`，定义 `gui_task.c:97` | 清队列、设屏蔽窗口、开扫描、恢复、重绘；由 PageSelectTask 调用 |
 | `GuiTaskHandle` | 线程句柄 | `os_handles.h:34` | InitTask 不碰它，PageSelectTask 在启动时 `osThreadResume` 一次（`PageSelectTask.c:39`） |
 
 跨文件可见全局变量：**无**（`s_ignore_until` 为 static）。

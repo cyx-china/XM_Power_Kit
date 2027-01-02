@@ -107,7 +107,7 @@
 | `ui_text` / `ui_title` / `ui_mono` | `UserCode/Drivers/TFT_LCD/fonts/ui_fonts.h:14-16` | 四个页面的全部文字，经 `gui.h:43` 的 `#include "ui_fonts.h"` 引入 |
 | `UserParam` | `UserCode/Manager/UserDefineManage.h:177` | 设置页读写全部设置项 |
 | `Sys_Version` | `UserTask.h:38` | 关于页 | 
-| `IsSleeping` | `UserTask.h:53` | 设置页改休眠时间时清零 |
+| `IsSleeping` | `UserTask.h:61` | 设置页改休眠时间时清零 |
 
 ## 三、目录（代替函数表）
 

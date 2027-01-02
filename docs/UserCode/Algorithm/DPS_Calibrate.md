@@ -120,7 +120,7 @@
 ## 四、依赖关系
 
 - 依赖：
-  - [DpsCoreTask](../Task/DpsCoreTask.md)：`dps_adc_raw_buf[128]`、`Voltage`、`Current`、`Current_PID`、`IsPowerOn`、`CB_DPS_ADC_ConvCpltCallback`、`DPS_ADC_Init`、`DPS_Cal_CaptureStart` / `DPS_Cal_CaptureStop`（`DpsCoreTask.c:531` / `:544`，累加未补偿原始计数）
+  - [DpsCoreTask](../Task/DpsCoreTask.md)：`dps_adc_raw_buf[128]`、`Voltage`、`Current`、`Current_PID`、`IsPowerOn`、`CB_DPS_ADC_ConvCpltCallback`、`DPS_ADC_Init`、`DPS_Cal_CaptureStart` / `DPS_Cal_CaptureStop`（`DpsCoreTask.c:733` / `:746`，累加未补偿原始计数）
   - [PID](PID.md)：`PID_Init`、`PID_InvalidateDacCache`、`SetTargetVoltage`、`SetTargetCurrent`、`MAX_OUTPUT_CURRENT`
   - [DpsSafety](../Task/DpsSafety.md)：`DpsSafety_SetScanMode(true/false)`、`DpsSafety_Reset`
   - [SwitchManager](../Manager/SwitchManager.md)：`DpsPower_ON/OFF`、`DpsRelease_ON/OFF`、`DpsDc_ON/OFF`、`DpsGnd_ON/OFF`
@@ -129,7 +129,7 @@
   - `Suspend_DpsCoreTask` / `Resume_IndevDetectTask` / `Suspend_IndevDetectTask`
   - `ff.h` + [fs_guard](../Utils/fs_guard.md)：失败 CSV 的 `f_open`/`f_write`/`f_close`（整段 `FsGuard_Take/Give`）；路径 `0:/dps_zero_fail.csv`
 - 被依赖：[CalibrateTask](../Task/CalibrateTask.md)（`page_handlers[PAGE_DPS_CAL]`、`CalItems[Main_DPS]` → `DPS_Calibrate_Enter`、刷新循环）
-- 校准结果的消费者：[PID.c](PID.md) `voltage_to_dac` 与 `DpsCoreTask.c:598` 的 ADC 回调
+- 校准结果的消费者：[PID.c](PID.md) `voltage_to_dac` 与 `DpsCoreTask.c:800` 的 ADC 回调
 
 ## 五、约束与陷阱
 
@@ -170,7 +170,7 @@
 
 ### 3. 电流零点补偿：何时生效，与 PID 的关系
 
-**补偿在 ADC 回调里做，不在 PID 里做**（`DpsCoreTask.c:596-600`）：
+**补偿在 ADC 回调里做，不在 PID 里做**（`DpsCoreTask.c:798-802`）：
 
 ```c
 int32_t temp2 = (int32_t)(sum_ch2 >> 6) + UserParam.DPS_Current_Original;
@@ -180,8 +180,8 @@ if (IsPowerOn) {
 }
 ```
 
-- **只在 `IsPowerOn` 为真时生效**（最新提交 `bd51f29` 就是这个改动）。理由写在 `DpsCoreTask.c:593-595`：输出关闭时采样电阻共模是 0V，前端只剩固定失调，那一点已经被"电流原点"`DPS_Current_Original` 校准掉了；若此时仍套用拟合线，就会把截距 B 当成偏移加进去，把校准好的零点推偏约 1 计数（≈3.2mA）。
-- **顺序必须是"先补偿再做 IIR"**（`DpsCoreTask.c:589-591`）：否则 `Current_PID` 也带着假电流，恒流环在高压下会误判。
+- **只在 `IsPowerOn` 为真时生效**（最新提交 `bd51f29` 就是这个改动）。理由写在 `DpsCoreTask.c:795-797`：输出关闭时采样电阻共模是 0V，前端只剩固定失调，那一点已经被"电流原点"`DPS_Current_Original` 校准掉了；若此时仍套用拟合线，就会把截距 B 当成偏移加进去，把校准好的零点推偏约 1 计数（≈3.2mA）。
+- **顺序必须是"先补偿再做 IIR"**（`DpsCoreTask.c:791-793`）：否则 `Current_PID` 也带着假电流，恒流环在高压下会误判。
 - 与 PID 的关系：`Current_PID`（α=0.2 的快滤波）喂给 PID 与恒流环，`Current`（α=0.02 的慢滤波）只给显示。补偿是**输入侧**修正，PID 参数不需要随之调整；但 `DPS_Current_Zero_K/B` 拟合错（例如带载扫描）会直接表现为"高压下恒流误触发"。
 - 拟合点的定义必须与回调一致：`DPS_Calibrate.c:384` 的 `DpsCal_Zero_I[count] = raw_i + DPS_Current_Original`，即 y 是"扣掉零点之后的残差"，所以 **V=0 那个点不在曲线上**（注释 `DPS_Calibrate.c:271-272`）。
 - 扫描必须先断电泄放，保证起点接近 0V（`DPS_Calibrate.c:345-351`，`osDelay(600)`）；扫描期间 `DpsSafety_SetScanMode(true)` 把 OVP/OCP 阈值放宽 1.5 倍并关闭 SCP（P0-18 之后），全程 `SetTargetCurrent(MAX_OUTPUT_CURRENT)` 放开限流走恒压。

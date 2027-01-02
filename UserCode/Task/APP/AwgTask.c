@@ -263,7 +263,7 @@ static void DrawAwgMainBasicElement(void);                                      
 static void DrawLeftColumn(uint8_t page_start_idx, uint8_t select_idx);             // 绘制左侧波形选择栏
 static void DrawWavePreview(WaveCursor_e wave_idx);                                 // 绘制波形预览图
 static void DrawIndiccateBox(bool is_output);                                       // 绘制输出状态提示框
-static void GenerateWave(WaveCursor_e wave_idx);                                    // 生成指定波形
+static HAL_StatusTypeDef GenerateWave(WaveCursor_e wave_idx);                       // 生成指定波形
 static void calc_render_params(WaveCursor_e p, uint8_t *out_top, uint8_t *out_rel); // 计算列表渲染参数
 
 /* 参数选择页焦点框：旧框淡回参数底色，新框淡入标题色 */
@@ -529,12 +529,12 @@ static void DrawIndiccateBox(bool is_output) {
  * @param wave_idx: 波形枚举索引（0 ~ 13）
  * @note  从 WaveAttrTable获取对应生成函数，传入参数并执行
  */
-static void GenerateWave(WaveCursor_e wave_idx) {
+static HAL_StatusTypeDef GenerateWave(WaveCursor_e wave_idx) {
     // 参数合法性校验
-    if (wave_idx >= Wave_Max_Count) {return;}
+    if (wave_idx >= Wave_Max_Count) {return HAL_ERROR;}
 
     // 从属性表获取生成函数并执行
-    WaveAttrTable[wave_idx].gen_func(FreqValue, AmpValue, BiasValue, DutyValue / 100);
+    return WaveAttrTable[wave_idx].gen_func(FreqValue, AmpValue, BiasValue, DutyValue / 100);
 }
 
 /**
@@ -563,6 +563,216 @@ static void calc_render_params(WaveCursor_e p, uint8_t *out_top, uint8_t *out_re
     // 输出计算结果
     *out_top = last_top;
     *out_rel = p - last_top;
+}
+
+/************************ 远程遥测与远程控制（串口任务通过单槽邮箱请求，本任务执行） ************************/
+/* 单槽邮箱：0 空闲，1 待本任务取走，2 执行中，3 已执行待提交方取结果。
+ * 只在 RunningApp==APP_AWG 时由 AWG 任务上下文执行，保证波形生成与 UI 操作不重入。 */
+#define AWG_REMOTE_OP_APPLY   1U
+#define AWG_REMOTE_OP_OUTPUT  2U
+#define AWG_REMOTE_WAIT_MS    800U
+#define AWG_REMOTE_START_MS   300U
+
+static volatile uint8_t s_awg_remote_state = 0U;
+static volatile uint8_t s_awg_remote_op = 0U;
+static volatile uint8_t s_awg_remote_ok = 0U;
+static volatile uint8_t s_awg_remote_wave = 0U;
+static volatile uint8_t s_awg_remote_duty = 0U;
+static volatile uint8_t s_awg_remote_on = 0U;
+static volatile uint16_t s_awg_remote_freq = 0U;
+static volatile int16_t s_awg_remote_amp_mv = 0;
+static volatile int16_t s_awg_remote_bias_mv = 0;
+
+static void Awg_Remote_Abort(void) {
+    __disable_irq();
+    s_awg_remote_state = 0U;
+    __enable_irq();
+}
+
+static bool Awg_Remote_Request(uint8_t op) {
+    if (RunningApp != APP_AWG) {
+        return false;
+    }
+
+    uint32_t start = osKernelGetTickCount();
+    __disable_irq();
+    if (s_awg_remote_state != 0U) {
+        __enable_irq();
+        return false;
+    }
+    s_awg_remote_op = op;
+    s_awg_remote_state = 1U;
+    __enable_irq();
+
+    for (;;) {
+        uint8_t state = s_awg_remote_state;
+        uint32_t elapsed = osKernelGetTickCount() - start;
+        if (state == 3U) {
+            bool ok = (s_awg_remote_ok != 0U);
+            __disable_irq();
+            if (s_awg_remote_state == 3U) {
+                s_awg_remote_state = 0U;
+            }
+            __enable_irq();
+            return ok;
+        }
+        if (RunningApp != APP_AWG || state == 0U ||
+            (state == 1U && elapsed > AWG_REMOTE_START_MS) || elapsed > AWG_REMOTE_WAIT_MS) {
+            __disable_irq();
+            if (s_awg_remote_state == state) {
+                s_awg_remote_state = 0U;
+            }
+            __enable_irq();
+            return false;
+        }
+        osDelay(1U);
+    }
+}
+
+/**
+ * @brief 读 AWG 当前参数与输出状态（只读快照，不触发任何生成/UI操作）
+ */
+void AWG_Remote_GetStatus(AwgRemoteStatus_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->app = (uint8_t) RunningApp;
+    out->wave = (uint8_t) current_wave;
+    out->output_on = IsOutputOn ? 1U : 0U;
+    out->freq_hz = (uint32_t) lroundf(FreqValue);
+    out->duty_pct = (uint32_t) lroundf(DutyValue);
+    out->amp_mv = (int32_t) lroundf(AmpValue * 1000.0f);
+    out->bias_mv = (int32_t) lroundf(BiasValue * 1000.0f);
+}
+
+/**
+ * @brief 远程应用 AWG 波形与参数；输出开启时立即按新参数重生成，失败则停输出返回 false
+ */
+bool AWG_Remote_Apply(uint8_t wave, uint16_t freq_hz, uint8_t duty_pct,
+                      int16_t amp_mv, int16_t bias_mv) {
+    if (wave >= (uint8_t) Wave_Max_Count || freq_hz < 10U || freq_hz > 50000U ||
+        duty_pct < 1U || duty_pct > 100U || amp_mv < 0 || amp_mv > 4950 ||
+        bias_mv < -4950 || bias_mv > 4950 || RunningApp != APP_AWG) {
+        return false;
+    }
+    __disable_irq();
+    if (s_awg_remote_state != 0U) {
+        __enable_irq();
+        return false;
+    }
+    s_awg_remote_wave = wave;
+    s_awg_remote_freq = freq_hz;
+    s_awg_remote_duty = duty_pct;
+    s_awg_remote_amp_mv = amp_mv;
+    s_awg_remote_bias_mv = bias_mv;
+    __enable_irq();
+    return Awg_Remote_Request(AWG_REMOTE_OP_APPLY);
+}
+
+/**
+ * @brief 远程开/关 AWG 输出；开输出需波形生成成功，关输出立即停止发生器
+ */
+bool AWG_Remote_SetOutput(bool on) {
+    if (RunningApp != APP_AWG) {
+        return false;
+    }
+    __disable_irq();
+    if (s_awg_remote_state != 0U) {
+        __enable_irq();
+        return false;
+    }
+    s_awg_remote_on = on ? 1U : 0U;
+    __enable_irq();
+    return Awg_Remote_Request(AWG_REMOTE_OP_OUTPUT);
+}
+
+static void Awg_Remote_Service(void) {
+    uint8_t op;
+    uint8_t wave, duty, on;
+    uint16_t freq;
+    int16_t amp_mv, bias_mv;
+
+    if (s_awg_remote_state != 1U) {
+        return;
+    }
+    __disable_irq();
+    op = s_awg_remote_op;
+    wave = s_awg_remote_wave;
+    freq = s_awg_remote_freq;
+    duty = s_awg_remote_duty;
+    amp_mv = s_awg_remote_amp_mv;
+    bias_mv = s_awg_remote_bias_mv;
+    on = s_awg_remote_on;
+    s_awg_remote_state = 2U;
+    __enable_irq();
+
+    bool ok = false;
+    if (RunningApp == APP_AWG) {
+        if (op == AWG_REMOTE_OP_APPLY) {
+            if (wave < (uint8_t) Wave_Max_Count && freq >= 10U && freq <= 50000U &&
+                duty >= 1U && duty <= 100U && amp_mv >= 0 && amp_mv <= 4950 &&
+                bias_mv >= -4950 && bias_mv <= 4950) {
+                FreqValue = (float) freq;
+                DutyValue = (float) duty;
+                AmpValue = (float) amp_mv / 1000.0f;
+                BiasValue = (float) bias_mv / 1000.0f;
+                fmt_u32_padded(freq_str, sizeof(freq_str), (uint32_t) freq, 5U);
+                fmt_u32_padded(duty_str, sizeof(duty_str), (uint32_t) duty, 3U);
+                fmt_fixed(amp_str, sizeof(amp_str), AmpValue, 2U, 0U, 0U);
+                fmt_fixed(bias_str, sizeof(bias_str), BiasValue, 2U, 0U, FMT_SIGN);
+
+                current_wave = (WaveCursor_e) wave;
+                previous_wave = current_wave;
+                current_param = Param_Freq;
+                previous_param = Param_Freq;
+                awg_current_page = PAGE_MAIN;
+                awg_previous_page = PAGE_MAIN;
+                last_top = 0;
+                uint8_t column_top = 0U;
+                uint8_t column_rel = 0U;
+                calc_render_params(current_wave, &column_top, &column_rel);
+                ColumnPageIndex = column_top;
+                ColumnPageSelectIndex = column_rel;
+                last_idx = column_rel;
+
+                ok = true;
+                if (IsOutputOn) {
+                    if (GenerateWave(current_wave) != HAL_OK) {
+                        WaveGen_Stop();
+                        IsOutputOn = false;
+                        ok = false;
+                    }
+                }
+                DrawAwgMainBasicElement();
+                StartBeezer(0);
+            }
+        } else if (op == AWG_REMOTE_OP_OUTPUT) {
+            if (on != 0U) {
+                if (GenerateWave(current_wave) == HAL_OK) {
+                    IsOutputOn = true;
+                    ok = true;
+                } else {
+                    WaveGen_Stop();
+                    IsOutputOn = false;
+                    ok = false;
+                }
+            } else {
+                IsOutputOn = false;
+                WaveGen_Stop();
+                ok = true;
+            }
+            DrawIndiccateBox(IsOutputOn);
+            StartBeezer(0);
+        }
+    }
+
+    __disable_irq();
+    if (s_awg_remote_state == 2U) {
+        s_awg_remote_ok = ok ? 1U : 0U;
+        s_awg_remote_state = 3U;
+    }
+    __enable_irq();
 }
 
 /************************ 页面处理函数 ************************/
@@ -949,6 +1159,7 @@ void Start_AwgTask(void *argument) {
             // 分发到当前页面的处理函数
             page_handlers[awg_current_page](AWG_Keymsg);
         }
+        Awg_Remote_Service();
         {
             uint32_t ui_now = osKernelGetTickCount();
 
@@ -965,6 +1176,7 @@ void Start_AwgTask(void *argument) {
  * @note  波形输出保持运行（切到示波器可以直接观察本机信号源），只挂起输入检测与AWG任务
  */
 void Suspend_AwgTask(void) {
+    Awg_Remote_Abort();
     // 这里故意不停波形：切到示波器/万用表时可以继续观察本机信号源的输出
     Suspend_IndevDetectTask(); // 挂起输入设备检测任务
     osThreadSuspend(AwgTaskHandle); // 挂起AWG任务
@@ -975,6 +1187,7 @@ void Suspend_AwgTask(void) {
  * @note  重置页面状态，重新绘制界面，恢复输入设备检测任务和AWG任务
  */
 void Resume_AwgTask(void) {
+    Awg_Remote_Abort();
     // 恢复离开时的输出状态。原来的实现不管之前开没开都强行停掉输出，
     // 但 IsOutputOn 没跟着复位，于是指示灯显示关、变量还是 true，要按两次才能开
     if (IsOutputOn) {

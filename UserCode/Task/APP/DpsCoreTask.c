@@ -189,6 +189,15 @@ static volatile uint8_t dps_fault_request = 0;          // PID 任务请求主�
 static DpsFault_t       dps_fault_shown = DPS_FAULT_NONE;   // 当前正在显示的保护提示（NONE=没有）
 static bool             dps_dac_alert = false;          // DAC 未就绪提示条正在显示（仅主任务内使用）
 
+/* 上位机远程请求单槽邮箱：SerialCoreTask 提交，DPS 主任务在本任务上下文执行。
+ * state: 0 空闲 / 1 待取 / 2 执行中 / 3 已完成（等提交方读取结果）。 */
+static volatile uint8_t s_dps_remote_state = 0U;
+static volatile uint8_t s_dps_remote_op    = 0U;
+static volatile uint8_t s_dps_remote_ok    = 0U;
+static volatile uint8_t s_dps_remote_on    = 0U;
+static volatile float   s_dps_remote_v     = 0.0f;
+static volatile float   s_dps_remote_i     = 0.0f;
+
 volatile uint16_t dps_adc_raw_buf[128] = {0};  // ADC原始采样缓冲区（128个值，偶数列-电压，奇数列-电流）
 
 /* 校准用：电流零点扫描期间的原始计数累加（ADC 回调里写，校准流程里读） */
@@ -425,6 +434,7 @@ static void dps_digit_cursor_tick(uint32_t now_ms) {
 /* ========================== 函数声明 ========================== */
 // 绘制相关函数
 static void DrawDpsMainBasicElement(void); // 绘制界面基础元素
+static void Dps_RefreshTargetDisplay(void); // 远程设定后同步目标文字/进度条
 static void DrawQuickSetPage(void); // 绘制快速设置页面
 
 // 数据更新函数
@@ -996,6 +1006,218 @@ static void Dps_ShowDacAlert(void) {
     StartBeezer(800);
 }
 
+/* ========================== 上位机远程操作 ========================== */
+typedef enum {
+    DPS_REMOTE_OP_SET_TARGET  = 1,
+    DPS_REMOTE_OP_SET_OUTPUT  = 2,
+    DPS_REMOTE_OP_CLEAR_ALERT = 3
+} DpsRemoteOp_t;
+
+/**
+ * @brief  读取遥测快照（SerialCoreTask 上下文调用）
+ * @note   只读 volatile 变量，不改变电源状态；app!=APP_POWER 时数值不代表当前输出。
+ */
+void DPS_Remote_GetStatus(DpsRemoteStatus_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    out->app            = (uint8_t)RunningApp;
+    out->mode           = PowerMode ? 1U : 0U;
+    out->output_on      = IsPowerOn ? 1U : 0U;
+    out->fault          = (uint8_t)DpsSafety_GetFault();
+    out->alert          = dps_dac_alert ? 4U : (uint8_t)dps_fault_shown;
+    out->voltage        = Voltage;
+    out->current        = Current;
+    out->power          = Power;
+    out->target_voltage = Target_Voltage;
+    out->target_current = Target_Current;
+}
+
+/** 取消尚未被 DPS 任务取走的远程请求（执行中的请求由任务收尾后丢弃结果）。 */
+static void Dps_Remote_Abort(void) {
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    s_dps_remote_state = 0U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+}
+
+/**
+ * @brief  提交一条远程请求并等待 DPS 任务执行结果
+ * @retval true-设备已执行；false-当前不在电源 APP、忙、超时或设备拒绝
+ * @note   调用方为 SerialCoreTask；同一时刻只允许一个串口请求，故单槽邮箱足够。
+ */
+static bool Dps_Remote_Request(uint8_t op, float v, float i, bool on) {
+    if (RunningApp != APP_POWER) {
+        return false;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dps_remote_state != 0U) {
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        return false;
+    }
+    s_dps_remote_v     = v;
+    s_dps_remote_i     = i;
+    s_dps_remote_on    = on ? 1U : 0U;
+    s_dps_remote_op    = op;
+    s_dps_remote_ok    = 0U;
+    s_dps_remote_state = 1U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+
+    uint32_t start = osKernelGetTickCount();
+    for (;;) {
+        uint32_t elapsed = (uint32_t)(osKernelGetTickCount() - start);
+        uint8_t st;
+        bool ok = false;
+        primask = __get_PRIMASK();
+        __disable_irq();
+        st = s_dps_remote_state;
+        if (st == 3U) {
+            ok = (s_dps_remote_ok != 0U);
+            s_dps_remote_state = 0U;
+        } else if (st == 1U && (elapsed > 300U || RunningApp != APP_POWER)) {
+            s_dps_remote_state = 0U;        // 尚未被取走：安全取消
+        } else if (st == 2U && (elapsed > 1200U || RunningApp != APP_POWER)) {
+            s_dps_remote_state = 0U;        // 任务被挂起/异常：丢弃结果，调用方按失败处理
+        }
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        if (st == 3U) {
+            return ok;
+        }
+        if (st == 0U || elapsed > 1300U) {
+            return false;
+        }
+        osDelay(1U);
+    }
+}
+
+bool DPS_Remote_SetTarget(float voltage, float current) {
+    if (voltage < MIN_OUTPUT_VOLTAGE || voltage > MAX_OUTPUT_VOLTAGE ||
+        current < MIN_OUTPUT_CURRENT || current > MAX_OUTPUT_CURRENT) {
+        return false;
+    }
+    return Dps_Remote_Request((uint8_t)DPS_REMOTE_OP_SET_TARGET, voltage, current, false);
+}
+
+bool DPS_Remote_SetOutput(bool on) {
+    return Dps_Remote_Request((uint8_t)DPS_REMOTE_OP_SET_OUTPUT, 0.0f, 0.0f, on);
+}
+
+bool DPS_Remote_ClearAlert(void) {
+    return Dps_Remote_Request((uint8_t)DPS_REMOTE_OP_CLEAR_ALERT, 0.0f, 0.0f, false);
+}
+
+/** 在 DPS 主任务循环顶部调用：在本任务上下文执行远程请求。 */
+static void Dps_Remote_Service(void) {
+    uint8_t op;
+    float v, i;
+    bool on;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dps_remote_state != 1U) {
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        return;
+    }
+    op = s_dps_remote_op;
+    v  = s_dps_remote_v;
+    i  = s_dps_remote_i;
+    on = (s_dps_remote_on != 0U);
+    s_dps_remote_state = 2U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+
+    bool ok = false;
+    if (dps_fault_request == 0) {
+        switch (op) {
+            case DPS_REMOTE_OP_SET_TARGET:
+                if (dps_fault_shown == DPS_FAULT_NONE && !dps_dac_alert &&
+                    v >= MIN_OUTPUT_VOLTAGE && v <= MAX_OUTPUT_VOLTAGE &&
+                    i >= MIN_OUTPUT_CURRENT && i <= MAX_OUTPUT_CURRENT) {
+                    SetTargetCurrent(i);
+                    SetTargetVoltage(v);
+                    Dps_RefreshTargetDisplay();
+                    ok = true;
+                }
+                break;
+
+            case DPS_REMOTE_OP_SET_OUTPUT:
+                if (!on) {
+                    if (IsPowerOn) {
+                        Dps_TurnOutputOff();
+                    }
+                    ok = true;
+                    if (dps_fault_shown == DPS_FAULT_NONE && !dps_dac_alert) {
+                        current_page = PAGE_MAIN;
+                        previous_page = PAGE_MAIN;
+                        main_page_cursor_current = main_page_cursor_past = Main_Voltage;
+                        Flush_OutputData = true;
+                        DrawDpsMainBasicElement();
+                    }
+                } else if (IsPowerOn) {
+                    ok = true;
+                } else if (dps_fault_shown == DPS_FAULT_NONE && !dps_dac_alert &&
+                           DpsSafety_GetFault() == DPS_FAULT_NONE) {
+                    if (Dps_TurnOutputOn()) {
+                        current_page = PAGE_MAIN;
+                        previous_page = PAGE_MAIN;
+                        main_page_cursor_current = main_page_cursor_past = Main_Voltage;
+                        Flush_OutputData = true;
+                        DrawDpsMainBasicElement();
+                        ok = true;
+                    } else {
+                        Dps_ShowDacAlert();
+                    }
+                }
+                break;
+
+            case DPS_REMOTE_OP_CLEAR_ALERT:
+            {
+                bool had_alert = false;
+                if (dps_dac_alert) {
+                    dps_dac_alert = false;
+                    had_alert = true;
+                } else if (dps_fault_shown != DPS_FAULT_NONE) {
+                    dps_fault_shown = DPS_FAULT_NONE;
+                    DpsSafety_ClearFault();
+                    had_alert = true;
+                } else if (DpsSafety_GetFault() != DPS_FAULT_NONE) {
+                    DpsSafety_ClearFault();
+                }
+                if (had_alert) {
+                    DrawDpsMainBasicElement();
+                    StartBeezer(0);
+                }
+                ok = true;
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dps_remote_state == 2U) {          // 提交方可能已超时/因切 APP 取消
+        s_dps_remote_ok    = ok ? 1U : 0U;
+        s_dps_remote_state = 3U;
+    }
+    if (primask == 0U) {
+        __enable_irq();
+    }
+}
+
 
 /* ========================== 数位编辑通用处理函数实现 ========================== */
 /**
@@ -1158,6 +1380,7 @@ void Start_DpsCoreTask(void *argument) {
 
     for (;;) {
         Wdt_Kick(WDT_DPS);      // 心跳：电源主任务（1ms 节拍）
+        Dps_Remote_Service();   // 上位机远程请求：在本任务上下文执行
         // 界面更新计时（每10ms+1）
         widgets_update_time_count++;
         // 时间更新计时（仅电源开启时）
@@ -1267,6 +1490,31 @@ static void DrawBar(BarCtx_t *bar, float value) {
 
     lcd_draw_round_rect(bar->x0, bar->y0, (uint16_t) (bar->x0 + now), bar->y1, 4, bar->color, 1);
     bar->last_px = now;
+}
+
+/**
+ * @brief  远程设定后同步目标文字与进度条，不整页重画
+ * @note   当前在主界面/快速设置/数位编辑页时使用主界面坐标；从曲线页进入数位编辑时
+ *         使用曲线页坐标。只更新目标显示，不改变输出状态或当前页面。
+ */
+static void Dps_RefreshTargetDisplay(void) {
+    bool graph = (current_page == PAGE_MAIN_GRAPH) ||
+                 ((current_page == PAGE_VOLT_DIGIT || current_page == PAGE_CURR_DIGIT) &&
+                  previous_page == PAGE_MAIN_GRAPH);
+    uint16_t x = graph ? 106U : 197U;
+    uint16_t vy = graph ? 37U : 54U;
+    uint16_t iy = graph ? 76U : 106U;
+    int8_t spacing = graph ? 1 : 2;
+    BarCtx_t *vb = graph ? &volt_bar_graph : &volt_bar_main;
+    BarCtx_t *ib = graph ? &curr_bar_graph : &curr_bar_main;
+
+    fmt_fixed_00_00(Target_Voltage, MAX_OUTPUT_VOLTAGE, VoltageSetMsg);
+    lcd_draw_string(x, vy, VoltageSetMsg, &ScreenMatrix20x28, 0xFFFF, 0x29a7, spacing);
+    DrawBar(vb, Target_Voltage);
+
+    fmt_fixed_00_00(Target_Current, graph ? MAX_OUTPUT_CURRENT : MAX_OUTPUT_VOLTAGE, Current_SetMsg);
+    lcd_draw_string(x, iy, Current_SetMsg, &ScreenMatrix20x28, 0xFFFF, 0x29a7, spacing);
+    DrawBar(ib, Target_Current);
 }
 
 /**
@@ -1763,6 +2011,7 @@ void DPS_ADC_DeInit(void) {
  * @retval 无
  */
 void Suspend_DpsCoreTask(void) {
+    Dps_Remote_Abort();     // 取消尚未取走/尚未完成的远程请求，避免切走后残留执行
     DpsSafety_Disarm();     // 离开 APP：清保护计时（故障锁存一起清掉，下次进入重新开始）
     // 关闭电源输出，确保硬件安全
     DpsPower_OFF();         // 关闭主电源
@@ -1778,6 +2027,7 @@ void Suspend_DpsCoreTask(void) {
     osThreadSuspend(PIDTaskHandle);         // 挂起PID运算任务
     Suspend_IndevDetectTask();              // 挂起输入设备检测任务
     osThreadSuspend(DpsCoreTaskHandle);     // 挂起DPS核心任务
+    Dps_Remote_Abort();     // DPS 任务已挂起，清掉可能正在执行的请求结果
 }
 
 /**
@@ -1792,6 +2042,7 @@ void Suspend_DpsCoreTask(void) {
  */
 void Resume_DpsCoreTask(void) {
     // 初始化电源状态
+    Dps_Remote_Abort();
     DpsPower_OFF();
     DpsRelease_ON();
 
@@ -2149,11 +2400,6 @@ void dps_digit_page_refresh_handler(void) {
         dps_main_page_refresh_handler();
     }
 }
-
-
-
-
-
 
 
 

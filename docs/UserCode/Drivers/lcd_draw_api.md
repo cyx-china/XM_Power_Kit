@@ -48,11 +48,11 @@ GUI 与各 APP 的唯一绘图层接口：把每个"画什么"打包成一条 `G
 | `lcd_draw_data(uint16_t x0,uint16_t y0,uint16_t x1,uint16_t y1,uint16_t *data,uint16_t len)` | `lcd_draw_api.c:193` | 先空读一次 `DrawData_Done_SemHandle` 清残留 → 把 `data` 指针拆成 param1(高 16 位)/param2(低 16 位)、`len` 放 color → 入队 → `osSemaphoreAcquire(DrawData_Done_SemHandle, 1000)` |
 | `lcd_draw_IsoscelesTriangle(uint16_t x,uint16_t y,Triangle_Direction_e direction,uint16_t hight,uint16_t color)` | `lcd_draw_api.c:215` | hight → param1、direction → param2 |
 
-### `GFX_DrawCommand_t` 字段的实际用法（对照 `UserTask.h:52-84` 与 `LcdFlushTask.c` 的分发）
+### `GFX_DrawCommand_t` 字段的实际用法（对照 `UserTask.h:81-92` 与 `LcdFlushTask.c` 的分发）
 
 | 字段 | 类型 | 含义 | 各 `flush_type` 下的实际取值 |
 |---|---|---|---|
-| `flush_type` | `LcdFlushType` | 图元种类 | `CLEAR_SCREEN/DRAW_PIXEL/DRAW_LINE/DRAW_DOTTED_LINE/DRAW_RECT/DRAW_ROUND_RECT/DRAW_CIRCLE/DRAW_ELLIPSE/DRAW_IMAGE/DRAW_STRING/DRAW_DATA/DRAW_IsoscelesTriangle`（`UserTask.h:57-70`，`LcdFlushTask.c:59-118` 按它 switch） |
+| `flush_type` | `LcdFlushType` | 图元种类 | `CLEAR_SCREEN/DRAW_PIXEL/DRAW_LINE/DRAW_DOTTED_LINE/DRAW_RECT/DRAW_ROUND_RECT/DRAW_CIRCLE/DRAW_ELLIPSE/DRAW_IMAGE/DRAW_STRING/DRAW_DATA/DRAW_IsoscelesTriangle`（`UserTask.h:65-78`，`LcdFlushTask.c:59-118` 按它 switch） |
 | `start_point` | `uint32_t` | `(x<<16)|y` 打包的起点 | 所有图元；`DRAW_DATA` 时是窗口左上角 |
 | `end_point` | `uint32_t` | 同格式的终点 | `DRAW_LINE/DOTTED_LINE/RECT/ROUND_RECT/DRAW_DATA`；其余为 0 |
 | `color` | `uint16_t` | RGB565 前景色 | 图元颜色；`DRAW_STRING` 是字色；**`DRAW_DATA` 里是像素个数 `len`**（`lcd_draw_api.c:203` → `LcdFlushTask.c:108`） |
@@ -65,12 +65,12 @@ GUI 与各 APP 的唯一绘图层接口：把每个"画什么"打包成一条 `G
 
 ## 四、依赖关系
 
-- 依赖：`LcdMsgQueueHandle`（深度 48，`Core/Src/freertos.c:318`）、`refresh_msg_t`/`GFX_DrawCommand_t`/`LcdFlushType`（`UserCode/Task/UserTask.h:56-93`）、`DrawData_Done_SemHandle`（由 `LcdFlushTask.c:42` 在任务启动时创建）
+- 依赖：`LcdMsgQueueHandle`（深度 48，`Core/Src/freertos.c:318`）、`refresh_msg_t`/`GFX_DrawCommand_t`/`LcdFlushType`（`UserCode/Task/UserTask.h:65-101`）、`DrawData_Done_SemHandle`（由 `LcdFlushTask.c:42` 在任务启动时创建）
 - 被依赖：GUI（`UserCode/Gui/gui_*.c`）与全部 APP（`DpsCoreTask`/`DpsGraph`/`DsoCoreTask`/`AwgTask`/`DmmCoreTask`/`PdTask`/`CalibrateTask` 及 `Algorithm/calibrate/*`）
 
 ## 五、约束与陷阱
 
-- **`lcd_draw_data` 是唯一同步接口**：它等的是"本次 DMA 传输完成的确认"，最长 1s（`lcd_draw_api.c:210`），返回时数据缓冲才能复用；`DpsGraph.c:480` 与 `DsoCoreTask.c:729-730` 都靠这个保证。**不能在 `LcdFlushTask` 自身或更高优先级的任务里调用**（会自等）。
+- **`lcd_draw_data` 是唯一同步接口**：它等的是"本次 DMA 传输完成的确认"，最长 1s（`lcd_draw_api.c:210`），返回时数据缓冲才能复用；`DpsGraph.c:480` 与 `DsoCoreTask.c:746-747` 都靠这个保证。**不能在 `LcdFlushTask` 自身或更高优先级的任务里调用**（会自等）。
 - **`lcd_draw_data` 的 `len` 上限是 16 位**：`len` 存在 `color` 字段里，最大 65535 像素；`data` 指针被拆成两个 16 位字段，地址必须 < 4GB（F407 满足）。
 - **命令池只有 16 块、每块 48 字节字符串缓冲**：池耗尽时等待 100ms 后返回 `osErrorNoMemory` 并**丢弃该图元**（`lcd_draw_api.c:78-80`）。字符串超过 47 字节会被静默截断（`lcd_draw_api.c:101-105`）。
 - **调用方必须检查返回值**：所有 `lcd_draw_*` 返回 `osStatus_t`，失败表示"这次没画"，界面会出现残影。

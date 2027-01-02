@@ -22,7 +22,7 @@ CC 模式下 DAC 被硬性钳在「目标电压对应的 DAC」之上，避免�
 | `CV_ADJUST_INTERVAL` | 宏 `0` | `PID.h:14` | CV 微调限速「中断次数」，现取值 0（等于每次都调） |
 | `PID` | 结构体 | `PID.h:16` | 控制环状态：`mode`/`hysteresis_A`/`hysteresis_V`/`integral_max`/`integral_min`/`result`/`current_dac`/`prev_error`/`prev_prev_error` |
 | `pid_controller` | 全局变量 | `PID.c:98` | 唯一控制环实例；`current_dac` 是**跨调用记忆的 DAC 状态**，PID 任务读回它写 I2C |
-| `Target_Voltage` | 全局 `volatile float`（初值 5.0f） | `PID.h:30` | 目标电压（V）。写者：`SetTargetVoltage`、`digit_page_handler`（DpsCoreTask.c:776/787 先直接写变量，再调 `SetTargetVoltage`） |
+| `Target_Voltage` | 全局 `volatile float`（初值 5.0f） | `PID.h:30` | 目标电压（V）。写者：`SetTargetVoltage`、`digit_page_handler`（DpsCoreTask.c:1273/1284 先直接写变量，再调 `SetTargetVoltage`） |
 | `Target_Current` | 全局 `volatile float`（初值 2.0f） | `PID.h:31` | 目标电流（A）。写者：`SetTargetCurrent`、`digit_page_handler` |
 | `pid_dac_force_write` | 全局 `volatile uint8_t`（初值 1） | `PID.h:35` | DAC 缓存失效标志；置 1 时 PID 任务无条件写一次 MCP4725 |
 | `cc_extend_mode` | 全局 `bool` | `PID.c:18` | CC 下电流调整方向：`true`=设定值在减小（要抬高输出电流），`false`=设定值在增大。注意注释写的是"0表减小"但代码是 `true` 表减小，见第五节 |

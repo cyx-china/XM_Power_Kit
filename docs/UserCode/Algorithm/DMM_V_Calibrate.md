@@ -6,7 +6,7 @@
 
 它是**万用表电压档的校准页**，按"原点 → 正接 → 反接"三段，用外部已知电压手动标定 3 个参数：零点 `DMM_Voltage_Original`、正向分压系数 `DMM_Voltage_Factor_R`、反向分压系数 `DMM_Voltage_Factor_B`。
 
-为什么正反要分开：电压前端是差分放大器进 14 位过采样 ADC，红/黑表笔各走一路分压比例略有差异，回调里按读书的正负选系数（`DmmCoreTask.c:1056-1058`）。校准页同样没有自动取点或拟合，全部由人眼对照外部源按 ±1 / ±0.01。
+为什么正反要分开：电压前端是差分放大器进 14 位过采样 ADC，红/黑表笔各走一路分压比例略有差异，回调里按读书的正负选系数（`DmmCoreTask.c:1693-1695`）。校准页同样没有自动取点或拟合，全部由人眼对照外部源按 ±1 / ±0.01。
 
 ## 二、对外接口
 
@@ -54,13 +54,13 @@ DmmVCal_Origin_Main   ─> Origin_Edit   （±1 改 DMM_Voltage_Original）
 - 外部声明（`DMM_V_Calibrate.c:13-17`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`DMM_ADC_DeInit`、`CB_DMM_ADC_ConvCpltCallback`（ADC 中断回调本文件只注册、不自实现）、`FormatFloatWithThousandth`；另有 `FormatFloatWithTwoDigits` 声明了但本文件未使用
 - 依赖：[DmmCoreTask](../Task/DmmCoreTask.md)（`DMM_ADC_Init` / `DMM_ADC_DeInit` / `CB_DMM_ADC_ConvCpltCallback` / `dmm_adc_raw_buf` / `DMM_Voltage` / `FormatFloatWithThousandth`）、[SwitchManager](../Manager/SwitchManager.md)（`DMM_Switch_Mode`）、[UserDefineManage](../Manager/UserDefineManage.md)、[CalCommon](CalCommon.md)、[CalClamp](CalCommon.md)
 - 被依赖：[CalibrateTask](../Task/CalibrateTask.md)
-- 参数消费者：`DmmCoreTask.c:1056-1058`
+- 参数消费者：`DmmCoreTask.c:1693-1695`
 
 ## 五、约束与陷阱
 
 ### 1. 字段与公式
 
-回调里的实际计算（`DmmCoreTask.c:1056-1058`）：
+回调里的实际计算（`DmmCoreTask.c:1693-1695`）：
 
 ```c
 int32_t temp1 = (int32_t)ch1_14bit - (8192 - UserParam.DMM_Voltage_Original);

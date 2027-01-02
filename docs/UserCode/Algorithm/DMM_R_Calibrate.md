@@ -60,7 +60,7 @@ DmmRCal_R200_Origin_Main ─> _Edit       （±1 改 DMM_Res_R200_Original）
 - 外部声明（`DMM_R_Calibrate.c:12-15`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`DMM_ADC_DeInit`、`CB_DMM_ADC_ConvCpltCallback`（只注册、不自实现）、`FormatFloatWithTenThousandth`
 - 依赖：[DmmCoreTask](../Task/DmmCoreTask.md)（`DMM_ADC_Init/DeInit`、`CB_DMM_ADC_ConvCpltCallback`、`dmm_adc_raw_buf`、`DMM_Resistance_Voltage`、`FormatFloatWithTenThousandth`）、[SwitchManager](../Manager/SwitchManager.md)（`DMM_Res_Range_Ctrl`，内部有 `osDelay(20)`）、[UserDefineManage](../Manager/UserDefineManage.md)、[CalCommon](CalCommon.md)、[CalClamp](CalCommon.md)
 - 被依赖：[CalibrateTask](../Task/CalibrateTask.md)
-- 参数消费者：`DmmCoreTask.c:465-466`（`dmm_res_compute`）、`:723`（二极管档）、`:1076-1077`（零点）
+- 参数消费者：`DmmCoreTask.c:581-582`（`dmm_res_compute`）、`:913`（二极管档）、`:1711-1712`（零点）
 
 ## 五、约束与陷阱
 
@@ -74,7 +74,7 @@ Vc    = DMM_Resistance_Voltage        接标准电阻 Rx_std 时的读数
 R0    = Rx_std × (Vref − Vc) / Vc
 ```
 
-测量使用（`DmmCoreTask.c:465-466`）：
+测量使用（`DmmCoreTask.c:581-582`）：
 
 ```c
 float r_ref = (dmm_res_mode == DMM_RES_RANGE_2K) ? UserParam.DMM_Res_R200 : UserParam.DMM_Res_R2K;
@@ -84,7 +84,7 @@ return r_ref * res_vol / (v_ref - res_vol);
 
 | 参数 | 写入者 | 单位/含义 |
 |---|---|---|
-| `DMM_Res_R200_Original` / `DMM_Res_R2K_Original` | 编辑页 ±1 | int16 LSB，回调里 **加**到 ch3 过采样值上（`DmmCoreTask.c:1076-1077`） |
+| `DMM_Res_R200_Original` / `DMM_Res_R2K_Original` | 编辑页 ±1 | int16 LSB，回调里 **加**到 ch3 过采样值上（`DmmCoreTask.c:1713-1714`） |
 | `DMM_Res_R200_Voltage` / `DMM_Res_R2K_Voltage` | 空载页单击 | 伏特，**必须是在本档基准电阻下测的空载电压** |
 | `DMM_Res_R200` / `DMM_Res_R2K` | 拟合页单击 | 欧姆，基准电阻实际值 |
 
@@ -106,7 +106,7 @@ return r_ref * res_vol / (v_ref - res_vol);
 
 ### 4. 溢出与量程（消费者侧）
 
-- `dmm_res_compute` 里 `v_ref − res_vol` 为 0 时结果是 `inf`，悬空且 `v_ref` 也为 0 时是 `NaN`，两种都靠调用方按超量程处理（`DmmCoreTask.c:458-460`）。
+- `dmm_res_compute` 里 `v_ref − res_vol` 为 0 时结果是 `inf`，悬空且 `v_ref` 也为 0 时是 `NaN`，两种都靠调用方按超量程处理（`DmmCoreTask.c:574-576`）。
 - 校准时空载电压被存进 int16/float 参数表，`PARAM_TOTAL_BYTES = Param_Number × 4`，**每个参数固定 4 字节**；`DMM_Res_R200_Original` 虽声明 `int16_t` 但存储占 4 字节，新增参数必须按 4 字节对齐。
 
 ### 5. 显示与格式化

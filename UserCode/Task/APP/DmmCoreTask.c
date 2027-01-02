@@ -18,6 +18,17 @@
 // （所以 ADC 中点 8192 对应 0V/0A，量程两端对应 ±36V / ±2A）
 #define DMM_VOLTAGE_RANGE 36.0f
 #define DMM_CURRENT_RANGE 2.0f
+#define DMM_CURVE_POINTS 100U         // 50 ms × 100 = 5 s（设备端曲线窗口）
+#define DMM_CURVE_X0 52U
+#define DMM_CURVE_X1 300U
+#define DMM_CURVE_Y0 146U
+#define DMM_CURVE_Y1 171U
+#define DMM_CURVE_BLOCK_W 8U
+#define DMM_CURVE_BLOCK_ROWS (DMM_CURVE_Y1 - DMM_CURVE_Y0 + 1U)
+#define DMM_CURVE_BG 0x1908U
+#define DMM_CURVE_BORDER 0x21AAU
+#define DMM_CURVE_GRID 0x2945U
+#define DMM_CURVE_LINE 0x07FFU
 
 // 函数前置声明
 static void DrawDmmMainBasicElement(void);
@@ -36,6 +47,11 @@ static void dmm_mode_anim_start(int from, int to, uint32_t now_ms);
 static void dmm_mode_anim_tick(uint32_t now_ms);
 static void dmm_range_anim_stop(void);
 static void dmm_range_anim_tick(uint32_t now_ms);
+static void Dmm_Remote_Abort(void);
+static void Dmm_Remote_Service(void);
+static void dmm_curve_reset(void);
+static void dmm_curve_record(void);
+static void dmm_curve_draw(void);
 
 // 全局变量 - ADC原始数据缓存
 // 三个通道，每个通道200个采样点，总计600个数据
@@ -126,6 +142,14 @@ static bool dio_ol_shown = false;
 static uint8_t dio_unit_shown = 0;      // 'V' 或 'O'(Ω)，0 表示未知
 static bool dio_short = false;          // 通断状态（带迟滞，防止边界抖动断续响）
 
+// 设备端测量曲线：100 ms 采样一个点，环形保存最近 5 s；OL/非法值留空断开
+static float s_dmm_curve[DMM_CURVE_POINTS] = {0};
+static uint8_t s_dmm_curve_valid[DMM_CURVE_POINTS] = {0};
+static uint8_t s_dmm_curve_next = 0U;
+static uint8_t s_dmm_curve_count = 0U;
+static uint8_t s_dmm_curve_kind = 0xFFU;
+static uint16_t s_dmm_curve_block[DMM_CURVE_BLOCK_W * DMM_CURVE_BLOCK_ROWS];
+
 /**
  * @brief  万用表核心任务主函数
  * @param  argument: 任务入参（未使用）
@@ -148,6 +172,7 @@ void Start_DmmCoreTask(void *argument) {
         if (osMessageQueueGet(KeyEventQueueHandle, &DMM_Keymsg, NULL, 0) == osOK) {
             page_handlers[dmm_current_page](DMM_Keymsg);
         }
+        Dmm_Remote_Service();
 
         // 静默停采看门狗：中断里每 10ms 完成一块并加计数，200ms 不动就重启采集
         // （ADC 溢出/DMA 出错后 HAL 不会自己恢复，没有这个就只能定格在最后一帧）
@@ -184,6 +209,15 @@ void Start_DmmCoreTask(void *argument) {
             }
             // 重置刷新率计数器
             dps_time_count = 0;
+        }
+
+        // 设备端曲线：按内核 tick 每 100 ms 采一点并重画；HOLD 时冻结
+        if (Is_Refresh_On) {
+            static uint32_t s_dmm_curve_tick = 0U;
+            if ((uint32_t)(osKernelGetTickCount() - s_dmm_curve_tick) >= 50U) {
+                s_dmm_curve_tick = osKernelGetTickCount();
+                dmm_curve_record();
+            }
         }
 
         dmm_mode_anim_tick(osKernelGetTickCount());
@@ -375,7 +409,7 @@ static void DrawDmmMainBasicElement(void) {
     // 绘制背景
     lcd_draw_rect(0, 0, 319, 31, 0x1908, 1);             // 顶栏背景
     lcd_draw_rect(0, 31, 319, 239, 0x18c6, 1);           // 主体背景
-    lcd_draw_round_rect(12, 80, 308, 166, 8, 0x1908, 1); // 数据区背景
+    lcd_draw_round_rect(12, 78, 308, 138, 8, 0x1908, 1); // 数据区背景
 
     // 绘制模式选择框（默认选中电压模式）
     DMM_Draw_Mode_Boxes(0, 0);
@@ -394,9 +428,11 @@ static void DrawDmmMainBasicElement(void) {
     lcd_draw_string(250, 47, "HOLD", &JetBrainsMono14x18, 0xad55, 0x1908, -1); // HOLD文字（默认暗色）
 
     // 初始化数据区显示
-    lcd_draw_string(30, 98, "+00.00", &DIN_Medium32x48, 0xeb0c, 0x1908, 5); // 电压默认值
-    lcd_draw_string(240, 98, "0", &DIN_Medium32x48, 0x632c, 0x1908, 0);     // 小数位默认值
-    lcd_draw_string(288, 136, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0); // 电压单位
+    lcd_draw_string(30, 86, "+00.00", &DIN_Medium32x48, 0xeb0c, 0x1908, 5); // 电压默认值
+    lcd_draw_string(240, 86, "0", &DIN_Medium32x48, 0x632c, 0x1908, 0);     // 小数位默认值
+    lcd_draw_string(288, 108, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0); // 电压单位
+    // 5 s 曲线区域（读数区高度缩减后空出的布局位置）
+    dmm_curve_reset();
 }
 
 /**
@@ -478,7 +514,7 @@ int FormatFloatWithTwoDigits(float num, char *formatted_buf, char *digits_buf) {
  * @note   影子串失效保证下一帧一定会重画；单位文字也在数据区内，被一起清掉，调用后需补画
  */
 static void dmm_clear_data_area(void) {
-    lcd_draw_round_rect(12, 80, 308, 166, 8, 0x1908, 1);
+    lcd_draw_round_rect(12, 78, 308, 138, 8, 0x1908, 1);
 
     // 数据区被擦掉了，OL 状态也必须失效，否则"上一个页面正显示 OL"会导致
     // 新页面第一帧被去重逻辑跳过，屏幕上只剩底色（换表强制重画一帧）
@@ -503,19 +539,19 @@ static void dmm_clear_data_area(void) {
 static void dmm_redraw_units(void) {
     switch (dmm_current_page) {
         case DMM_PAGE_Voltage:
-            lcd_draw_string(288, 136, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             break;
         case DMM_PAGE_Current:
-            lcd_draw_string(288, 136, "A", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "A", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             break;
         case DMM_PAGE_Resistance:
-            lcd_draw_string(288, 136, "Ω", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "Ω", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             if (dmm_res_mode == DMM_RES_RANGE_30K) {
-                lcd_draw_string(288, 110, "K", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+                lcd_draw_string(288, 82, "K", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             }
             break;
         case DMM_PAGE_Diode:
-            lcd_draw_string(288, 136, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             dio_unit_shown = 'V';
             break;
         default:
@@ -645,6 +681,7 @@ static void dmm_rel_toggle(void) {
     dmm_draw_rel_indicator();
     dmm_clear_data_area();
     dmm_redraw_units();
+    dmm_curve_reset();
     StartBeezer(0);
 }
 
@@ -660,6 +697,7 @@ static void dmm_switch_res_range(DMM_Res_RangeTypeDef range) {
     dmm_iir_prime = true;           // 换档后的第一个样本直接当滤波初值
     dmm_clear_data_area();
     dmm_redraw_units();
+    dmm_curve_reset();
     dmm_range_anim_start(osKernelGetTickCount());
 }
 
@@ -698,7 +736,7 @@ static void Refresh_Voltage(float Voltage) {
         if (vol_ol_shown) { return; }
         dmm_clear_data_area();
         dmm_redraw_units();
-        lcd_draw_string(126, 98, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
+        lcd_draw_string(126, 86, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
         vol_ol_shown = true;
         return;
     }
@@ -716,8 +754,8 @@ static void Refresh_Voltage(float Voltage) {
     bool changed_digit = dmm_take_text(last_vol_digit, sizeof(last_vol_digit), Vol_thousandth_buf);
     if (!changed_main && !changed_digit) { return; }
 
-    lcd_draw_string(30, 98, Vol_formatted_buf, &DIN_Medium32x48, 0xeb0c, 0x1908, 5);
-    lcd_draw_string(240, 98, Vol_thousandth_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
+    lcd_draw_string(30, 86, Vol_formatted_buf, &DIN_Medium32x48, 0xeb0c, 0x1908, 5);
+    lcd_draw_string(240, 86, Vol_thousandth_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
 }
 
 /**
@@ -732,7 +770,7 @@ static void Refresh_Curerrent(float Current) {
         if (cur_ol_shown) { return; }
         dmm_clear_data_area();
         dmm_redraw_units();
-        lcd_draw_string(126, 98, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
+        lcd_draw_string(126, 86, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
         cur_ol_shown = true;
         return;
     }
@@ -748,8 +786,8 @@ static void Refresh_Curerrent(float Current) {
     bool changed_digit = dmm_take_text(last_cur_digit, sizeof(last_cur_digit), Cur_tenthousandth_buf);
     if (!changed_main && !changed_digit) { return; }
 
-    lcd_draw_string(30, 98, Cur_formatted_buf, &DIN_Medium32x48, 0x5cbd, 0x1908, 5);
-    lcd_draw_string(240, 98, Cur_tenthousandth_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
+    lcd_draw_string(30, 86, Cur_formatted_buf, &DIN_Medium32x48, 0x5cbd, 0x1908, 5);
+    lcd_draw_string(240, 86, Cur_tenthousandth_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
 }
 
 // 全局变量 - 电阻OL状态标记（避免重复绘制OL）
@@ -777,7 +815,7 @@ static void Refresh_Resistance(float Res_Vol) {
         }
         dmm_clear_data_area();
         dmm_redraw_units();
-        lcd_draw_string(126, 98, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
+        lcd_draw_string(126, 86, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
         res_ol_shown = true;
         return;
     }
@@ -793,16 +831,16 @@ static void Refresh_Resistance(float Res_Vol) {
         bool changed_main = dmm_take_text(last_res_main, sizeof(last_res_main), Res_formatted_R200_buf);
         bool changed_digit = dmm_take_text(last_res_digit, sizeof(last_res_digit), Res_digits_R200_buf);
         if (!changed_main && !changed_digit) { return; }
-        lcd_draw_string(30, 98, Res_formatted_R200_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
-        lcd_draw_string(240, 98, Res_digits_R200_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
+        lcd_draw_string(30, 86, Res_formatted_R200_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
+        lcd_draw_string(240, 86, Res_digits_R200_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
     } else {
         // 30KΩ 档：00.00（单位 KΩ）+ 千/万分位
         FormatFloatWithTwoDigits(Res / 1000.0f, Res_formatted_R2K_buf, Res_digits_R2K_buf);
         bool changed_main = dmm_take_text(last_res_main, sizeof(last_res_main), Res_formatted_R2K_buf);
         bool changed_digit = dmm_take_text(last_res_digit, sizeof(last_res_digit), Res_digits_R2K_buf);
         if (!changed_main && !changed_digit) { return; }
-        lcd_draw_string(30, 98, Res_formatted_R2K_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
-        lcd_draw_string(203, 98, Res_digits_R2K_buf, &DIN_Medium32x48, 0x632c, 0x1908, 5);
+        lcd_draw_string(30, 86, Res_formatted_R2K_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
+        lcd_draw_string(203, 86, Res_digits_R2K_buf, &DIN_Medium32x48, 0x632c, 0x1908, 5);
     }
 }
 
@@ -869,7 +907,7 @@ static void Refresh_Diode(float Diode_Vol) {
         }
         dmm_clear_data_area();
         dmm_redraw_units();
-        lcd_draw_string(126, 98, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
+        lcd_draw_string(126, 86, "OL", &DIN_Medium32x48, 0xe22c, 0x1908, 10);
         dio_ol_shown = true;
         return;
     }
@@ -887,11 +925,11 @@ static void Refresh_Diode(float Diode_Vol) {
         bool changed_main = dmm_take_text(last_dio_main, sizeof(last_dio_main), Dio_formatted_res_buf);
         bool changed_digit = dmm_take_text(last_dio_digit, sizeof(last_dio_digit), Dio_thousandth_res_buf);
         if (changed_main || changed_digit) {
-            lcd_draw_string(30, 98, Dio_formatted_res_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
-            lcd_draw_string(240, 98, Dio_thousandth_res_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
+            lcd_draw_string(30, 86, Dio_formatted_res_buf, &DIN_Medium32x48, 0xdb3f, 0x1908, 5);
+            lcd_draw_string(240, 86, Dio_thousandth_res_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
         }
         if (dio_unit_shown != 'O') {
-            lcd_draw_string(288, 136, "Ω", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "Ω", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             dio_unit_shown = 'O';
         }
         StartBeezer(110);       // 短路：每帧续一次，形成连续蜂鸣
@@ -900,11 +938,11 @@ static void Refresh_Diode(float Diode_Vol) {
         bool changed_main = dmm_take_text(last_dio_main, sizeof(last_dio_main), Dio_formatted_dio_buf);
         bool changed_digit = dmm_take_text(last_dio_digit, sizeof(last_dio_digit), Dio_thousandth_dio_buf);
         if (changed_main || changed_digit) {
-            lcd_draw_string(30, 98, Dio_formatted_dio_buf, &DIN_Medium32x48, 0x5cbd, 0x1908, 5);
-            lcd_draw_string(240, 98, Dio_thousandth_dio_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
+            lcd_draw_string(30, 86, Dio_formatted_dio_buf, &DIN_Medium32x48, 0x5cbd, 0x1908, 5);
+            lcd_draw_string(240, 86, Dio_thousandth_dio_buf, &DIN_Medium32x48, 0x632c, 0x1908, 0);
         }
         if (dio_unit_shown != 'V') {
-            lcd_draw_string(288, 136, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
+            lcd_draw_string(288, 108, "V", &JetBrainsMono16x22, 0xFFFF, 0x1908, 0);
             dio_unit_shown = 'V';
         }
     }
@@ -973,6 +1011,7 @@ static void dmm_goto_page(DMM_AppPage_t page) {
     dmm_draw_rel_indicator();
     dmm_clear_data_area();
     dmm_redraw_units();
+    dmm_curve_reset();
 
     StartBeezer(0);
 }
@@ -1012,6 +1051,414 @@ static void dmm_common_page_handler(KeyEventMsg_t msg) {
         StartBeezer(0);
         osMessageQueuePut(AppSwitchQueueHandle, &APP, 0, 10);
     }
+}
+
+/************************ 远程遥测与远程控制 ************************/
+/* 单槽邮箱：0 空闲，1 待本任务取走，2 执行中，3 已执行待提交方取结果。
+ * 操作都在 RunningApp==APP_DMM 的本任务上下文执行，保持测量/显示状态一致。 */
+#define DMM_REMOTE_OP_PAGE  1U
+#define DMM_REMOTE_OP_HOLD  2U
+#define DMM_REMOTE_OP_REL   3U
+#define DMM_REMOTE_WAIT_MS  500U
+#define DMM_REMOTE_START_MS 200U
+
+static volatile uint8_t s_dmm_remote_state = 0U;
+static volatile uint8_t s_dmm_remote_op = 0U;
+static volatile uint8_t s_dmm_remote_arg = 0U;
+static volatile uint8_t s_dmm_remote_ok = 0U;
+
+static void Dmm_Remote_Abort(void) {
+    __disable_irq();
+    s_dmm_remote_state = 0U;
+    __enable_irq();
+}
+
+static bool Dmm_Remote_Request(uint8_t op, uint8_t arg) {
+    if (RunningApp != APP_DMM) {
+        return false;
+    }
+    uint32_t start = osKernelGetTickCount();
+    __disable_irq();
+    if (s_dmm_remote_state != 0U) {
+        __enable_irq();
+        return false;
+    }
+    s_dmm_remote_op = op;
+    s_dmm_remote_arg = arg;
+    s_dmm_remote_state = 1U;
+    __enable_irq();
+    for (;;) {
+        uint8_t state = s_dmm_remote_state;
+        uint32_t elapsed = osKernelGetTickCount() - start;
+        if (state == 3U) {
+            bool ok = (s_dmm_remote_ok != 0U);
+            __disable_irq();
+            if (s_dmm_remote_state == 3U) {
+                s_dmm_remote_state = 0U;
+            }
+            __enable_irq();
+            return ok;
+        }
+        if (RunningApp != APP_DMM || state == 0U ||
+            (state == 1U && elapsed > DMM_REMOTE_START_MS) || elapsed > DMM_REMOTE_WAIT_MS) {
+            __disable_irq();
+            if (s_dmm_remote_state == state) {
+                s_dmm_remote_state = 0U;
+            }
+            __enable_irq();
+            return false;
+        }
+        osDelay(1U);
+    }
+}
+
+/**
+ * @brief 读 DMM 当前读数与状态（只读快照；主读数单位 V/A/Ω，二极管页短路时为等效电阻Ω）
+ * @note  HOLD 只冻结设备显示刷新，模拟前端仍在采集；这里返回最近一次测量值。
+ */
+void DMM_Remote_GetStatus(DmmRemoteStatus_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->app = (uint8_t) RunningApp;
+    out->page = (uint8_t) dmm_current_page;
+    out->hold = Is_Refresh_On ? 0U : 1U;
+    out->rel_on = dmm_rel_on ? 1U : 0U;
+    out->res_range = (dmm_res_mode == DMM_RES_RANGE_30K) ? 1U : 0U;
+    out->ol = 0U;
+    out->shorted = 0U;
+    out->value = 0.0f;
+
+    switch (dmm_current_page) {
+        case DMM_PAGE_Voltage: {
+            float v = (float) DMM_Voltage;
+            if (DMM_Voltage_OL || !isfinite(v)) {
+                out->ol = 1U;
+                break;
+            }
+            if (dmm_rel_on && dmm_rel_page == (uint8_t) DMM_PAGE_Voltage) {
+                v -= dmm_rel_ref;
+            }
+            out->value = v;
+            break;
+        }
+        case DMM_PAGE_Current: {
+            float v = (float) DMM_Current;
+            if (DMM_Current_OL || !isfinite(v)) {
+                out->ol = 1U;
+                break;
+            }
+            if (dmm_rel_on && dmm_rel_page == (uint8_t) DMM_PAGE_Current) {
+                v -= dmm_rel_ref;
+            }
+            out->value = v;
+            break;
+        }
+        case DMM_PAGE_Resistance: {
+            float v = dmm_res_compute((float) DMM_Resistance_Voltage);
+            float full_scale = (dmm_res_mode == DMM_RES_RANGE_2K) ? 2000.0f : 30000.0f;
+            if (!(v >= 0.0f) || v > full_scale || !isfinite(v)) {
+                out->ol = 1U;
+                break;
+            }
+            if (dmm_rel_on && dmm_rel_page == (uint8_t) DMM_PAGE_Resistance) {
+                v -= dmm_rel_ref;
+            }
+            out->value = v;
+            break;
+        }
+        case DMM_PAGE_Diode: {
+            float res = 0.0f;
+            if (dio_decide((float) DMM_Resistance_Voltage, UserParam.DMM_Res_R2K,
+                           UserParam.DMM_Res_R2K_Voltage, &res) == DIO_VIEW_OL) {
+                out->ol = 1U;
+                break;
+            }
+            if (dio_short) {
+                out->shorted = 1U;
+                out->value = res;
+            } else {
+                out->value = (float) DMM_Resistance_Voltage;
+            }
+            break;
+        }
+        default:
+            out->ol = 1U;
+            break;
+    }
+}
+
+/** @brief 远程切换 DMM 页（0=V 1=A 2=电阻 3=二极管），等价编码器转动；换页会关 HOLD/清 REL */
+bool DMM_Remote_SetPage(uint8_t page) {
+    if (page >= (uint8_t) DMM_PAGE_NUM || RunningApp != APP_DMM) {
+        return false;
+    }
+    return Dmm_Remote_Request(DMM_REMOTE_OP_PAGE, page);
+}
+
+/** @brief 远程设置 HOLD（true=保持显示） */
+bool DMM_Remote_SetHold(bool hold) {
+    if (RunningApp != APP_DMM) {
+        return false;
+    }
+    return Dmm_Remote_Request(DMM_REMOTE_OP_HOLD, hold ? 1U : 0U);
+}
+
+/** @brief 远程切换 REL；二极管页不支持相对值，直接返回 false */
+bool DMM_Remote_ToggleRel(void) {
+    if (RunningApp != APP_DMM || dmm_current_page == DMM_PAGE_Diode) {
+        return false;
+    }
+    return Dmm_Remote_Request(DMM_REMOTE_OP_REL, 0U);
+}
+
+static void Dmm_Remote_Service(void) {
+    uint8_t op, arg;
+    if (s_dmm_remote_state != 1U) {
+        return;
+    }
+    __disable_irq();
+    op = s_dmm_remote_op;
+    arg = s_dmm_remote_arg;
+    s_dmm_remote_state = 2U;
+    __enable_irq();
+
+    bool ok = false;
+    if (RunningApp == APP_DMM) {
+        if (op == DMM_REMOTE_OP_PAGE) {
+            if (arg < (uint8_t) DMM_PAGE_NUM) {
+                dmm_goto_page((DMM_AppPage_t) arg);
+                ok = true;
+            }
+        } else if (op == DMM_REMOTE_OP_HOLD) {
+            Hold_ctrl(arg != 0U);
+            StartBeezer(0);
+            ok = true;
+        } else if (op == DMM_REMOTE_OP_REL) {
+            if (dmm_current_page != DMM_PAGE_Diode) {
+                dmm_rel_toggle();
+                ok = true;
+            }
+        }
+    }
+
+    __disable_irq();
+    if (s_dmm_remote_state == 2U) {
+        s_dmm_remote_ok = ok ? 1U : 0U;
+        s_dmm_remote_state = 3U;
+    }
+    __enable_irq();
+}
+
+
+/**
+ * @brief  清空设备端 5 s 曲线并立即重画空白图框
+ */
+static void dmm_curve_reset(void) {
+    memset(s_dmm_curve, 0, sizeof(s_dmm_curve));
+    memset(s_dmm_curve_valid, 0, sizeof(s_dmm_curve_valid));
+    s_dmm_curve_next = 0U;
+    s_dmm_curve_count = 0U;
+    s_dmm_curve_kind = 0xFFU;
+    dmm_curve_draw();
+}
+
+/**
+ * @brief  按纵轴量程格式化刻度文字（禁止 printf 的 %f）
+ */
+static void dmm_curve_format_axis(float value, float absmax, char *buf, uint8_t size) {
+    uint8_t decimals;
+    if (absmax >= 1000.0f) {
+        decimals = 0U;
+    } else if (absmax >= 100.0f) {
+        decimals = 1U;
+    } else if (absmax >= 10.0f) {
+        decimals = 2U;
+    } else if (absmax >= 1.0f) {
+        decimals = 3U;
+    } else if (absmax >= 0.1f) {
+        decimals = 4U;
+    } else {
+        decimals = 5U;
+    }
+    fmt_fixed(buf, size, value, decimals, 0U, 0U);
+}
+
+/**
+ * @brief  读取环形曲线中第 slot 个时间槽（0=最旧，99=最新）的有效值
+ */
+static bool dmm_curve_slot_value(uint16_t slot, float *out) {
+    if (slot >= DMM_CURVE_POINTS || s_dmm_curve_count == 0U) {
+        return false;
+    }
+    uint16_t oldest = (uint16_t) (DMM_CURVE_POINTS - s_dmm_curve_count);
+    if (slot < oldest) {
+        return false;
+    }
+    uint16_t k = (uint16_t) (slot - oldest);
+    uint8_t idx = (uint8_t) ((s_dmm_curve_next + DMM_CURVE_POINTS - s_dmm_curve_count + k) % DMM_CURVE_POINTS);
+    if (!s_dmm_curve_valid[idx] || !isfinite(s_dmm_curve[idx])) {
+        return false;
+    }
+    *out = s_dmm_curve[idx];
+    return true;
+}
+
+/**
+ * @brief  重画最近 5 s 曲线（100 点、50 ms 采样、20 Hz 刷新）
+ * @note   用 8 列一块的静态像素缓冲合成网格/曲线后 lcd_draw_data() 上屏，
+ *         比逐段 lcd_draw_line() 少占 LCD 命令池；纵轴自动量程并在左侧标出
+ *         上/中/下三个数值，底部标出 -5s 与 0s。OL/非法值保持断开。
+ */
+static void dmm_curve_draw(void) {
+    lcd_draw_round_rect(12, 142, 308, 183, 6, DMM_CURVE_BG, 1);
+    lcd_draw_round_rect(12, 142, 308, 183, 6, DMM_CURVE_BORDER, 0);
+
+    float vmin = 0.0f;
+    float vmax = 0.0f;
+    bool have = false;
+    for (uint8_t k = 0U; k < s_dmm_curve_count; k++) {
+        uint8_t idx = (uint8_t) ((s_dmm_curve_next + DMM_CURVE_POINTS - s_dmm_curve_count + k) % DMM_CURVE_POINTS);
+        if (!s_dmm_curve_valid[idx] || !isfinite(s_dmm_curve[idx])) {
+            continue;
+        }
+        float v = s_dmm_curve[idx];
+        if (!have) {
+            vmin = v;
+            vmax = v;
+            have = true;
+        } else {
+            if (v < vmin) { vmin = v; }
+            if (v > vmax) { vmax = v; }
+        }
+    }
+    if (have) {
+        float span = vmax - vmin;
+        if (span < 1.0e-6f) {
+            float pad = (vmax == 0.0f) ? 1.0f : fabsf(vmax) * 0.1f;
+            vmin -= pad;
+            vmax += pad;
+        } else {
+            vmin -= span * 0.1f;
+            vmax += span * 0.1f;
+        }
+    }
+    float absmax = fmaxf(fabsf(vmin), fabsf(vmax));
+
+    const uint16_t total_w = (uint16_t) (DMM_CURVE_X1 - DMM_CURVE_X0 + 1U);
+    const uint16_t mid_row = (uint16_t) (DMM_CURVE_BLOCK_ROWS / 2U);
+    bool prev_valid = false;
+    uint16_t prev_y = 0U;
+
+    for (uint16_t bx = 0U; bx < total_w; bx += DMM_CURVE_BLOCK_W) {
+        uint16_t w = (uint16_t) (total_w - bx);
+        if (w > DMM_CURVE_BLOCK_W) {
+            w = DMM_CURVE_BLOCK_W;
+        }
+        for (uint16_t i = 0U; i < (uint16_t) (w * DMM_CURVE_BLOCK_ROWS); i++) {
+            s_dmm_curve_block[i] = DMM_CURVE_BG;
+        }
+
+        for (uint16_t x = 0U; x < w; x++) {
+            uint16_t gx = (uint16_t) (DMM_CURVE_X0 + bx + x);
+            bool vgrid = (gx == DMM_CURVE_X0) ||
+                         (gx == (uint16_t) ((DMM_CURVE_X0 + DMM_CURVE_X1) / 2U)) ||
+                         (gx == DMM_CURVE_X1);
+            for (uint16_t row = 0U; row < DMM_CURVE_BLOCK_ROWS; row++) {
+                if (row == 0U || row == mid_row || row == (uint16_t) (DMM_CURVE_BLOCK_ROWS - 1U) || vgrid) {
+                    s_dmm_curve_block[row * w + x] = DMM_CURVE_GRID;
+                }
+            }
+        }
+
+        for (uint16_t x = 0U; x < w; x++) {
+            if (!have || s_dmm_curve_count < 2U) {
+                prev_valid = false;
+                continue;
+            }
+            uint16_t gx = (uint16_t) (DMM_CURVE_X0 + bx + x);
+            float fpos = (float) (gx - DMM_CURVE_X0) * (float) (DMM_CURVE_POINTS - 1U) /
+                         (float) (total_w - 1U);
+            uint16_t slot = (uint16_t) fpos;
+            float frac = fpos - (float) slot;
+            float v0;
+            float v1;
+            if (!dmm_curve_slot_value(slot, &v0)) {
+                prev_valid = false;
+                continue;
+            }
+            if (!dmm_curve_slot_value((uint16_t) (slot + 1U), &v1)) {
+                v1 = v0;
+            }
+            float n0 = (v0 - vmin) / (vmax - vmin);
+            float n1 = (v1 - vmin) / (vmax - vmin);
+            if (n0 < 0.0f) { n0 = 0.0f; }
+            if (n0 > 1.0f) { n0 = 1.0f; }
+            if (n1 < 0.0f) { n1 = 0.0f; }
+            if (n1 > 1.0f) { n1 = 1.0f; }
+            uint16_t y0 = (uint16_t) (DMM_CURVE_Y1 - n0 * (float) (DMM_CURVE_Y1 - DMM_CURVE_Y0) + 0.5f);
+            uint16_t y1 = (uint16_t) (DMM_CURVE_Y1 - n1 * (float) (DMM_CURVE_Y1 - DMM_CURVE_Y0) + 0.5f);
+            uint16_t y = (uint16_t) ((float) y0 + ((float) y1 - (float) y0) * frac + 0.5f);
+            if (y < DMM_CURVE_Y0) { y = DMM_CURVE_Y0; }
+            if (y > DMM_CURVE_Y1) { y = DMM_CURVE_Y1; }
+            if (prev_valid) {
+                uint16_t ymin = (prev_y < y) ? prev_y : y;
+                uint16_t ymax = (prev_y > y) ? prev_y : y;
+                for (uint16_t yy = ymin; yy <= ymax; yy++) {
+                    s_dmm_curve_block[(uint16_t) (yy - DMM_CURVE_Y0) * w + x] = DMM_CURVE_LINE;
+                }
+            } else {
+                s_dmm_curve_block[(uint16_t) (y - DMM_CURVE_Y0) * w + x] = DMM_CURVE_LINE;
+            }
+            prev_y = y;
+            prev_valid = true;
+        }
+
+        (void) lcd_draw_data((uint16_t) (DMM_CURVE_X0 + bx), DMM_CURVE_Y0,
+                             (uint16_t) (DMM_CURVE_X0 + bx + w - 1U), DMM_CURVE_Y1,
+                             s_dmm_curve_block, (uint16_t) (w * DMM_CURVE_BLOCK_ROWS));
+    }
+
+    lcd_draw_string(46, 174, "-5s", &Mono5x7, 0x9CF3, DMM_CURVE_BG, 0);
+    lcd_draw_string(290, 174, "0s", &Mono5x7, 0x9CF3, DMM_CURVE_BG, 0);
+    if (have) {
+        char buf[12];
+        dmm_curve_format_axis(vmax, absmax, buf, (uint8_t) sizeof(buf));
+        lcd_draw_string(4, DMM_CURVE_Y0 - 3U, buf, &Mono5x7, 0xFFFF, DMM_CURVE_BG, 0);
+        dmm_curve_format_axis((vmax + vmin) * 0.5f, absmax, buf, (uint8_t) sizeof(buf));
+        lcd_draw_string(4, (uint16_t) ((DMM_CURVE_Y0 + DMM_CURVE_Y1) / 2U - 3U), buf,
+                        &Mono5x7, 0xFFFF, DMM_CURVE_BG, 0);
+        dmm_curve_format_axis(vmin, absmax, buf, (uint8_t) sizeof(buf));
+        lcd_draw_string(4, DMM_CURVE_Y1 - 3U, buf, &Mono5x7, 0xFFFF, DMM_CURVE_BG, 0);
+    }
+}
+
+/**
+ * @brief  采样一个当前显示值写入 5 s 环形缓冲并重画；页面/量程/REL 变化时清空重来
+ */
+static void dmm_curve_record(void) {
+    DmmRemoteStatus_t st;
+    DMM_Remote_GetStatus(&st);
+    uint8_t kind = st.page;
+    if (st.page == (uint8_t) DMM_PAGE_Resistance) {
+        kind |= (uint8_t) (st.res_range ? 0x10U : 0U);
+    } else if (st.page == (uint8_t) DMM_PAGE_Diode) {
+        kind |= (uint8_t) (st.shorted ? 0x20U : 0U);
+    }
+    if (kind != s_dmm_curve_kind) {
+        dmm_curve_reset();
+        s_dmm_curve_kind = kind;
+    }
+
+    uint8_t idx = s_dmm_curve_next;
+    s_dmm_curve[idx] = st.value;
+    s_dmm_curve_valid[idx] = (st.ol == 0U && isfinite(st.value)) ? 1U : 0U;
+    s_dmm_curve_next = (uint8_t) ((s_dmm_curve_next + 1U) % DMM_CURVE_POINTS);
+    if (s_dmm_curve_count < DMM_CURVE_POINTS) {
+        s_dmm_curve_count++;
+    }
+    dmm_curve_draw();
 }
 
 /**
@@ -1295,6 +1742,7 @@ void CB_DMM_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
  *         3. 默认启动电压模式，恢复输入检测任务
  */
 void Resume_DmmTask(void) {
+    Dmm_Remote_Abort();
     // 测量物理值复位
     DMM_Voltage = 0.0f;
     DMM_Current = 0.0f;
@@ -1355,6 +1803,7 @@ void Resume_DmmTask(void) {
  *         3. 挂起DMM核心任务
  */
 void Suspend_DmmTask(void) {
+    Dmm_Remote_Abort();
     StartBeezer(0);                                        // 停掉二极管档可能还在响的蜂鸣
     DMM_Switch_Mode(Dmm_Mode_Voltage);                   // 切换到电压模式
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_12, GPIO_PIN_RESET); // 关闭电压档硬件

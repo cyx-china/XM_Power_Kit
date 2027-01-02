@@ -178,6 +178,14 @@ static char s_dso_meas_last[8][12];
 static const char *const s_dso_meas_labels[8] = {"VMAX", "VMIN", "VAVG", "VRMS", "TR", "TF", "+PW", "-PW"};
 static const uint16_t s_dso_meas_label_x[4] = {12U, 86U, 160U, 234U};
 
+/* 当前暂停帧实际采集时使用的设置（远程快照元数据必须与采样点同源；
+ * 暂停期间用户/上位机改设置不会改写这组值，直到下一帧生成）。 */
+static uint8_t s_dso_frame_time_base = (uint8_t) time_200us;
+static uint8_t s_dso_frame_v_div = (uint8_t) div_500mv;
+static uint8_t s_dso_frame_couple = (uint8_t) Couple_DC;
+static uint8_t s_dso_frame_edge = (uint8_t) EDGE_RISING;
+static uint8_t s_dso_frame_trigger_mode = (uint8_t) TrigMode_Auto;
+
 /* ============================ 函数声明 ============================ */
 // 界面绘制与刷新函数
 static void Refresh_DSO_Waveform(const uint8_t* sample_data, int16_t h_offset, int8_t v_offset);
@@ -193,6 +201,8 @@ static void Dso_DrawMeasurePanel(void);
 static void Dso_ToggleMeasureOverlay(void);
 static void Dso_InvalidateMeasurements(void);
 static void Refresh_DsoMeasureOverlay(bool force);
+static void DSO_Remote_Service(void);
+static void DSO_Remote_Abort(void);
 
 // 触发相关函数
 static void TriggerHandler(void);
@@ -413,6 +423,7 @@ void Start_DsoCoreTask(void *argument) {
         if (osMessageQueueGet(KeyEventQueueHandle, &DSO_Keymsg, NULL, 0) == osOK) {
             page_handlers[dso_current_page](DSO_Keymsg);    // 按键操作映射
         }
+        DSO_Remote_Service();                               // 上位机远程设置/暂停/暂停帧快照
         // ADC转换完成后处理波形数据
         if (Is_conv_finish && !Is_Pause) { // 波形转换完成且未暂停
 
@@ -428,6 +439,12 @@ void Start_DsoCoreTask(void *argument) {
             ApplyStretchToBuffer();
             // 构建显示缓冲区
             DSO_BuildShowBuffer();
+            // 记录这一帧实际使用的设置，供暂停帧快照返回同源元数据
+            s_dso_frame_time_base = (uint8_t) TimeBase;
+            s_dso_frame_v_div = (uint8_t) V_div;
+            s_dso_frame_couple = (uint8_t) CoupleType;
+            s_dso_frame_edge = (uint8_t) EdgeType;
+            s_dso_frame_trigger_mode = (uint8_t) TriggerMode;
             // 波形参数统计必须放在刷新波形之前：网格缓冲与原始缓冲共用一块内存，
             // Refresh_DSO_Waveform 会把 raw_sorted_buf 覆盖掉，之后再做 FFT 就没有数据了
             Calculate_WaveParas();
@@ -1920,11 +1937,328 @@ void DSO_ADC_DeInit(void) {
 }
 
 /**
+ * @brief  读 DSO 远程遥测快照（只在任务上下文之外只读全局，不触发采集/绘制）
+ * @note   数值单位：频率 Hz、占空比×100、电压 mV、时间 ns；仅当 out->app==APP_DSO 时实时有效。
+ *         测量无效或未完成时仍返回设置与采样率，测量字段按 0 返回并置对应标志。
+ */
+void DSO_Remote_GetStatus(DsoRemoteStatus_t *out) {
+    if (out == NULL) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->app = (uint8_t) RunningApp;
+    out->time_base = (uint8_t) TimeBase;
+    out->v_div = (uint8_t) V_div;
+    out->couple = (uint8_t) CoupleType;
+    out->edge = (uint8_t) EdgeType;
+    out->trigger_mode = (uint8_t) TriggerMode;
+    out->flags = (uint8_t) ((Is_Pause ? 0x01U : 0U) |
+                            (s_dso_meas.valid ? 0x02U : 0U) |
+                            (s_dso_meas.clipped ? 0x04U : 0U) |
+                            (s_dso_meas_show ? 0x08U : 0U));
+    out->timing_valid = s_dso_meas.timing_valid;
+    out->freq_hz = (uint32_t) lroundf(Wave_Freq * 1000.0f);
+    out->duty_pct_x100 = (uint32_t) lroundf(Wave_Duty * 100.0f);
+    out->vpp_mv = (int32_t) lroundf(Wave_Vpp * 1000.0f);
+    out->vmax_mv = (int32_t) lroundf(s_dso_meas.vmax * 1000.0f);
+    out->vmin_mv = (int32_t) lroundf(s_dso_meas.vmin * 1000.0f);
+    out->vavg_mv = (int32_t) lroundf(s_dso_meas.vavg * 1000.0f);
+    out->vrms_mv = (int32_t) lroundf(s_dso_meas.vrms * 1000.0f);
+    out->rise_time_ns = (uint32_t) lroundf(s_dso_meas.rise_time * 1000000000.0f);
+    out->fall_time_ns = (uint32_t) lroundf(s_dso_meas.fall_time * 1000000000.0f);
+    out->pos_width_ns = (uint32_t) lroundf(s_dso_meas.pos_width * 1000000000.0f);
+    out->neg_width_ns = (uint32_t) lroundf(s_dso_meas.neg_width * 1000000000.0f);
+    out->sample_rate_hz = (uint32_t) time_base[TimeBase].sample_rate;
+}
+
+/* ============================ 远程控制与暂停帧快照 ============================ */
+/* 单槽邮箱：所有写操作和快照都在 DSO 任务上下文执行，串口任务只提交请求并等待。
+ * 这样设置变更、暂停/继续、读取显示缓冲与采集主循环互斥，避免跨上下文改状态。 */
+#define DSO_REMOTE_OP_SETTINGS  1U
+#define DSO_REMOTE_OP_PAUSE     2U
+#define DSO_REMOTE_OP_SNAPSHOT  3U
+#define DSO_REMOTE_WAIT_MS      500U
+#define DSO_REMOTE_START_MS     200U
+
+static volatile uint8_t s_dso_remote_state = 0U;
+static volatile uint8_t s_dso_remote_op = 0U;
+static volatile uint8_t s_dso_remote_arg[5] = {0};
+static volatile uint8_t s_dso_remote_ok = 0U;
+static uint8_t  s_dso_remote_wave[DSO_REMOTE_WAVE_POINTS];
+static volatile uint16_t s_dso_remote_wave_len = 0U;
+static DsoRemoteFrameInfo_t s_dso_remote_info;
+
+static void DSO_Remote_Abort(void) {
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    s_dso_remote_state = 0U;
+    s_dso_remote_wave_len = 0U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+}
+
+static bool DSO_Remote_Request(uint8_t op) {
+    if (RunningApp != APP_DSO) {
+        return false;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dso_remote_state != 0U) {
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        return false;
+    }
+    s_dso_remote_op = op;
+    s_dso_remote_ok = 0U;
+    s_dso_remote_state = 1U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+
+    uint32_t start = osKernelGetTickCount();
+    for (;;) {
+        uint32_t elapsed = (uint32_t) (osKernelGetTickCount() - start);
+        uint8_t state;
+        bool ok = false;
+        primask = __get_PRIMASK();
+        __disable_irq();
+        state = s_dso_remote_state;
+        if (state == 3U) {
+            ok = (s_dso_remote_ok != 0U);
+            s_dso_remote_state = 0U;
+        } else if (state == 1U && (elapsed > DSO_REMOTE_START_MS || RunningApp != APP_DSO)) {
+            s_dso_remote_state = 0U;
+        } else if (state == 2U && (elapsed > DSO_REMOTE_WAIT_MS || RunningApp != APP_DSO)) {
+            s_dso_remote_state = 0U;
+        }
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        if (state == 3U) {
+            return ok;
+        }
+        if (state == 0U || elapsed > DSO_REMOTE_WAIT_MS) {
+            return false;
+        }
+        osDelay(1U);
+    }
+}
+
+/**
+ * @brief 远程修改 DSO 时基、垂直档位、耦合、触发沿与触发模式
+ * @note 只修改设置；是否暂停/继续由 DSO_Remote_SetPaused 单独控制。
+ */
+bool DSO_Remote_SetSettings(uint8_t time_base_idx, uint8_t v_div_idx, uint8_t couple,
+                            uint8_t edge, uint8_t trigger_mode) {
+    if (RunningApp != APP_DSO || time_base_idx >= (uint8_t) timebase_num ||
+        v_div_idx >= (uint8_t) div_num || couple > 1U || edge > 1U || trigger_mode > 1U) {
+        return false;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dso_remote_state != 0U) {
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        return false;
+    }
+    s_dso_remote_arg[0] = time_base_idx;
+    s_dso_remote_arg[1] = v_div_idx;
+    s_dso_remote_arg[2] = couple;
+    s_dso_remote_arg[3] = edge;
+    s_dso_remote_arg[4] = trigger_mode;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+    return DSO_Remote_Request(DSO_REMOTE_OP_SETTINGS);
+}
+
+/** @brief 远程暂停/继续采样（false=继续，true=暂停），等价设备 SET 单击 */
+bool DSO_Remote_SetPaused(bool paused) {
+    if (RunningApp != APP_DSO) {
+        return false;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dso_remote_state != 0U) {
+        if (primask == 0U) {
+            __enable_irq();
+        }
+        return false;
+    }
+    s_dso_remote_arg[0] = paused ? 1U : 0U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+    return DSO_Remote_Request(DSO_REMOTE_OP_PAUSE);
+}
+
+/**
+ * @brief 抓取暂停帧快照，返回同帧元数据；未暂停（包括单次触发尚未完成）时拒绝
+ */
+bool DSO_Remote_CaptureFrame(DsoRemoteFrameInfo_t *out) {
+    if (out == NULL || RunningApp != APP_DSO) {
+        return false;
+    }
+    if (!DSO_Remote_Request(DSO_REMOTE_OP_SNAPSHOT)) {
+        return false;
+    }
+    *out = s_dso_remote_info;
+    return true;
+}
+
+/** @brief 从已抓取的快照中复制一段采样点；返回实际复制数，越界返回 0 */
+uint16_t DSO_Remote_ReadFrame(uint16_t offset, uint8_t *out, uint16_t max_len) {
+    if (out == NULL || max_len == 0U) {
+        return 0U;
+    }
+    uint16_t total = s_dso_remote_wave_len;
+    if (offset >= total) {
+        return 0U;
+    }
+    uint16_t avail = (uint16_t) (total - offset);
+    uint16_t count = (avail < max_len) ? avail : max_len;
+    memcpy(out, &s_dso_remote_wave[offset], count);
+    return count;
+}
+
+/* 只重画顶部状态栏，不擦除当前波形；设置变化后由下一帧按新设置重画 */
+static void Dso_Remote_RedrawTop(void) {
+    dso_sel_anim_stop();
+    lcd_draw_rect(0, 0, 319, 18, 0x1082, 1);
+    lcd_draw_string(7, 2, time_base[TimeBase].TimeBase_msg, &JetBrainsMono10x14, 0xffff, 0x1082, 0);
+    lcd_draw_string(70, 2, div_base[V_div].DivBase_msg, &JetBrainsMono10x14, 0xffff, 0x1082, 0);
+    Draw_TrigEdge(199, 2, EdgeType, 0xffff);
+    lcd_draw_string(243, 0, TriggerMode_Msg[TriggerMode], &yahei16x16, 0xffff, 0x1082, 1);
+    lcd_draw_string(290, 2, CoupleType_Msg[CoupleType], &JetBrainsMono10x14, 0xffff, 0x1082, 1);
+    if (Is_Pause) {
+        lcd_draw_string(135, 0, "STOP", &JetBrainsMono14x18, 0xf000, 0x1082, -2);
+    } else {
+        lcd_draw_string(141, 0, "RUN", &JetBrainsMono14x18, 0x07c4, 0x1082, -2);
+    }
+    if (dso_current_page == DSO_PAGE_SETTING) {
+        dso_sel_draw_setting((int) dso_current_setting, DSO_SEL_COLOR);
+    }
+    Refresh_WaveInfo();
+}
+
+static void DSO_Remote_Service(void) {
+    if (s_dso_remote_state != 1U) {
+        return;
+    }
+    uint8_t op;
+    uint8_t arg[5];
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    op = s_dso_remote_op;
+    arg[0] = s_dso_remote_arg[0];
+    arg[1] = s_dso_remote_arg[1];
+    arg[2] = s_dso_remote_arg[2];
+    arg[3] = s_dso_remote_arg[3];
+    arg[4] = s_dso_remote_arg[4];
+    s_dso_remote_state = 2U;
+    if (primask == 0U) {
+        __enable_irq();
+    }
+
+    bool ok = false;
+    if (RunningApp == APP_DSO) {
+        if (op == DSO_REMOTE_OP_SETTINGS) {
+            if (arg[0] < (uint8_t) timebase_num && arg[1] < (uint8_t) div_num &&
+                arg[2] <= 1U && arg[3] <= 1U && arg[4] <= 1U) {
+                bool invalidate = false;
+                if (TimeBase != (TimeBase_e) arg[0]) {
+                    TimeBase = (TimeBase_e) arg[0];
+                    TimeBase_Set(TimeBase);
+                    invalidate = true;
+                }
+                if (V_div != (Vdiv_e) arg[1]) {
+                    V_div = (Vdiv_e) arg[1];
+                    Calculat_ZoomFactors();
+                    Div_Set(V_div);
+                    invalidate = true;
+                }
+                if (CoupleType != (CoupleTypeDef) arg[2]) {
+                    CoupleType = (CoupleTypeDef) arg[2];
+                    OSC_Couple_Ctrl(CoupleType);
+                    invalidate = true;
+                }
+                if (EdgeType != (EdgeType_e) arg[3]) {
+                    EdgeType = (EdgeType_e) arg[3];
+                }
+                if (TriggerMode != (TriggerMode_e) arg[4]) {
+                    TriggerMode = (TriggerMode_e) arg[4];
+                    if (TriggerMode == TrigMode_Auto) {
+                        HAL_TIM_Base_Start_IT(&htim11);
+                    } else {
+                        HAL_TIM_Base_Stop_IT(&htim11);
+                    }
+                }
+                if (invalidate) {
+                    Dso_InvalidateMeasurements();
+                }
+                Dso_Remote_RedrawTop();
+                ok = true;
+            }
+        } else if (op == DSO_REMOTE_OP_PAUSE) {
+            if (arg[0] != 0U) {
+                if (!Is_Pause) {
+                    Is_Pause = true;
+                    lcd_draw_rect(130, 0, 190, 17, 0x1082, 1);
+                    lcd_draw_string(135, 0, "STOP", &JetBrainsMono14x18, 0xf000, 0x1082, -2);
+                }
+                ok = true;
+            } else if (Is_Pause) {
+                Is_Pause = false;
+                lcd_draw_rect(130, 0, 190, 17, 0x1082, 1);
+                lcd_draw_string(141, 0, "RUN", &JetBrainsMono14x18, 0x07c4, 0x1082, -2);
+                Dso_ResumeRunning();
+                ok = true;
+            } else {
+                ok = true;
+            }
+        } else if (op == DSO_REMOTE_OP_SNAPSHOT) {
+            if (Is_Pause) {
+                memset(&s_dso_remote_info, 0, sizeof(s_dso_remote_info));
+                s_dso_remote_info.app = (uint8_t) RunningApp;
+                s_dso_remote_info.time_base = s_dso_frame_time_base;
+                s_dso_remote_info.v_div = s_dso_frame_v_div;
+                s_dso_remote_info.couple = s_dso_frame_couple;
+                s_dso_remote_info.edge = s_dso_frame_edge;
+                s_dso_remote_info.trigger_mode = s_dso_frame_trigger_mode;
+                s_dso_remote_info.flags = (uint8_t) ((Is_Pause ? 0x01U : 0U) |
+                                                     (s_dso_meas.valid ? 0x02U : 0U) |
+                                                     (s_dso_meas.clipped ? 0x04U : 0U) |
+                                                     (s_dso_meas_show ? 0x08U : 0U));
+                s_dso_remote_info.total = (uint16_t) DSO_ShowBuffer_Deep;
+                s_dso_remote_info.sample_rate_hz = time_base[s_dso_frame_time_base].sample_rate;
+                memcpy(s_dso_remote_wave, DSO_SAMPLE_SHOW_BUFFER, DSO_ShowBuffer_Deep);
+                s_dso_remote_wave_len = (uint16_t) DSO_ShowBuffer_Deep;
+                ok = true;
+            }
+        }
+    }
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_dso_remote_state == 2U) {
+        s_dso_remote_ok = ok ? 1U : 0U;
+        s_dso_remote_state = 3U;
+    }
+    if (primask == 0U) {
+        __enable_irq();
+    }
+}
+
+/**
  * @brief  挂起DSO核心任务
  * @note   预留函数，当前无实现
  * @retval None
  */
 void Suspend_DsoCoreTask(void) {
+    DSO_Remote_Abort();
     AdcTim_OFF();                                       // 关闭TIM8
     HAL_TIM_Base_Stop_IT(&htim11);                      // 关闭TIM11定时中断
     HAL_TIM_IC_Stop_IT(&htim3, TIM_CHANNEL_3);   // 关闭TIM3捕获中断
@@ -1942,6 +2276,7 @@ void Suspend_DsoCoreTask(void) {
 
 
 void Resume_DsoCoreTask(void) {
+    DSO_Remote_Abort();
     DSO_ADC_SetMulti(true);        // 正常使用时都用三重交替（校准流程会临时关掉）
 
     /* ==================== 新增：恢复所有变量默认值并清零缓冲区 ==================== */
@@ -1968,6 +2303,11 @@ void Resume_DsoCoreTask(void) {
     AttenuationType = Attenuation_1;
     EdgeType        = EDGE_RISING;
     TriggerMode     = TrigMode_Auto;
+    s_dso_frame_time_base = (uint8_t) TimeBase;
+    s_dso_frame_v_div = (uint8_t) V_div;
+    s_dso_frame_couple = (uint8_t) CoupleType;
+    s_dso_frame_edge = (uint8_t) EdgeType;
+    s_dso_frame_trigger_mode = (uint8_t) TriggerMode;
     // 显示偏移
     offset_h = 0;
     offset_w = 0;

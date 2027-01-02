@@ -57,14 +57,14 @@ DmmACal_Origin_Main ─> DmmACal_Origin_Edit（±1 改 DMM_Current_Original）
 - 外部声明（`DMM_A_Calibrate.c:13-16`，实现在 [DmmCoreTask](../Task/DmmCoreTask.md)，不属于本组件）：`DMM_ADC_Init`、`CB_DMM_ADC_ConvCpltCallback`（只注册、不自实现）、`FormatFloatWithTenThousandth`、`DMM_ADC_DeInit`
 - 依赖：[DmmCoreTask](../Task/DmmCoreTask.md)（`DMM_ADC_Init` / `DMM_ADC_DeInit` / `CB_DMM_ADC_ConvCpltCallback` / `dmm_adc_raw_buf` / `DMM_Current` / `FormatFloatWithTenThousandth`）、[SwitchManager](../Manager/SwitchManager.md)（`DMM_Switch_Mode`）、[UserDefineManage](../Manager/UserDefineManage.md)、[CalCommon](CalCommon.md)、[CalClamp](CalCommon.md)
 - 被依赖：[CalibrateTask](../Task/CalibrateTask.md)
-- 参数消费者：`DmmCoreTask.c:1060-1061`
+- 参数消费者：`DmmCoreTask.c:1697-1698`
 
 ## 五、约束与陷阱
 
 ### 1. 字段与公式
 
 ```c
-int32_t temp2 = (int32_t)ch2_14bit - (8192 + UserParam.DMM_Current_Original);   // DmmCoreTask.c:1060
+int32_t temp2 = (int32_t)ch2_14bit - (8192 + UserParam.DMM_Current_Original);   // DmmCoreTask.c:1697
 float raw_current = (float)temp2 * (3.3f / 16383.0f) * UserParam.DMM_Current_Factor; // :1061
 ```
 

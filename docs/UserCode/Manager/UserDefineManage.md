@@ -216,8 +216,8 @@
 | GUI 设置页改动 | `gui_settings.c:572`（去抖到期）、`gui_settings.c:813`（离开页面） | `UserParam_SaveAllValues` 整体落盘 |
 | 校准完成 | `CalCommon.c:13`、`DPS_Calibrate.c:404` | `UserParam_SaveAllValues` 整体落盘，失败时 GUI 提示"参数保存失败！" |
 | 恢复默认 | `gui_settings.c:514` | `UserParam_ResetCalibrationDefaults` 或 `UserParam_ResetAllDefaults`，内存+文件一起改 |
-| 上位机写参数 | `SerialCoreTask.c:129` → `Write_Current_Data`，随后 `SerialCoreTask.c:133` `UserParam_LoadAllValues` | 整包覆盖 248 字节再重新加载 |
-| 上位机读参数 | `SerialCoreTask.c:114`–`115` → `Process_Default_Data` / `Process_Current_Data` | 打包 248 字节返回 |
+| 上位机写参数 | `SerialCoreTask.c:140` → `Write_Current_Data`，随后 `SerialCoreTask.c:144` `UserParam_LoadAllValues` | 整包覆盖 248 字节再重新加载 |
+| 上位机读参数 | `SerialCoreTask.c:125`–`126` → `Process_Default_Data` / `Process_Current_Data` | 打包 248 字节返回 |
 | bootloader 出厂 | `Bootloader/boot_storage.c:69`–`76` | **仅当 `uparam.bin` 不存在时**用 `boot_param_default` 创建，已存在绝不覆盖；应用启动后 `param_mirror_sync` 会用双槽里的真实值把它纠正回来 |
 | 应用每次落盘 | `UserDefineManage.c:490`（`param_store` 内） | 槽写成功后同步覆写 `0:/uparam.bin` 镜像，保证 bootloader 读到的是最新参数 |
 
@@ -274,7 +274,7 @@
 - `UserParam_IsDefault(id)` 没有 `id >= Param_Number` 校验（`UserDefineManage.c:717`），越界会读越界的表项。
 - `pvPortMalloc(248)` 在每次加载/保存里分配（`.c:237`、`348`、`394`）：**只能在没有长时间持锁阻塞的上下文调用**，且堆在 `configTOTAL_HEAP_SIZE = 32768`（`Core/Inc/FreeRTOSConfig.h:77`）的 `ucHeap` 里。
 - **口径不一致的销毁性风险**：`UserParam_ResetToDefault_NoLock` 只在内存里填默认值、文件里写默认值，但**不**改 `UserParam`——若在 `InitTask` 之前被调用（那时 `UserParam` 全 0），随后有人调 `SaveAllValues` 就会把用户校准清掉。`OtaService.c:240`–`243` 的注释就是踩过这个坑的记录。
-- 上位机 `CMD_PARAM_SET` 要求长度**严格等于** 248（`SerialCoreTask.c:125`），协议版本变化时必须同步改 PC 端。
+- 上位机 `CMD_PARAM_SET` 要求长度**严格等于** 248（`SerialCoreTask.c:136`），协议版本变化时必须同步改 PC 端。
 - 2 字节类型写入时高 2 字节恒 0（`.c:312`、`317`）；解析缓冲区时必须只读低 2 字节，不能按 `uint32_t` 读。
 
 - **`param_rules[]`（`UserDefineManage.c:497`）是"第五份副本"的弱耦合点**：它按枚举 id 显式列出（不是位置初始化），

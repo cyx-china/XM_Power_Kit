@@ -24,8 +24,8 @@
 - C4 `data[]` 是交错数组，`data[2i]=DAC`、`data[2i+1]=电压`，不可交换：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:183-184`
 - C5 任何一项检查失败都不得写 `UserParam`（原 bug：inf/NaN 被保存后电源再也调不起来）：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:222-226`
 - C6 `DpsCal_FormatFailMsg` 的 `items[]` 只列 V/D/K/B，R 单独带实测值打印，不可再加 `'R'` 否则重复：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:231-260`
-- C7 电流零点补偿只在 `IsPowerOn` 为真时生效（输出关闭时套用拟合线会把截距 B 当偏移，推偏零点≈3.2mA）：`UserCode/Task/APP/DpsCoreTask.c:593-600`
-- C8 补偿必须在 IIR 滤波之前做，否则 `Current_PID` 带假电流、恒流环高压误判：`UserCode/Task/APP/DpsCoreTask.c:589-591`
+- C7 电流零点补偿只在 `IsPowerOn` 为真时生效（输出关闭时套用拟合线会把截距 B 当偏移，推偏零点≈3.2mA）：`UserCode/Task/APP/DpsCoreTask.c:795-802`
+- C8 补偿必须在 IIR 滤波之前做，否则 `Current_PID` 带假电流、恒流环高压误判：`UserCode/Task/APP/DpsCoreTask.c:791-793`
 - C9 扫描取点的 y 必须定义为 `raw_i + DPS_Current_Original`（与回调里的零点定义一致）：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:384`
 - C10 电流零点拟合要求 `|K| ≤ 5`、`|B| ≤ 100`、至少 5 个有效点；`R² < 0.90` 时仅当最大绝对残差 `>1 计数` 才判 R（残差 `≤1 计数` 仍通过）；15 点全平（`ss_tot≤0`）仍判 R；任一失败则不写参数：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:343-360`
 - C11 扫描前必须先断电 + 泄放 600ms（保证起点接近 0V，否则"只升不降"不成立）：`UserCode/Algorithm/calibrate/DPS_Calibrate.c:345-351`
@@ -47,7 +47,7 @@
 - D7 ADC 回调里的 `return` 必须在 `AdcTim_OFF()` 之前，否则 TIM8 永久停掉：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:454`
 - D8 ADC 回调在 DMA 中断上下文，禁止 `osDelay` / 取互斥锁 / 调 LCD：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:453-491`
 - D9 原点校准 X1..X8 要求读数等于 128，X16/X32 允许 128±2 计数窗口；进入窗口并连续稳定 1s（10×100ms）才成功，超时仍失败：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:156-179`
-- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:273-282`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:958`
+- D10 `OSC_Factor = (V_att1−1.65)/(V_att5−1.65)`，消费者取 `atten = 1/OSC_Factor`，减法次序不可反：`UserCode/Algorithm/calibrate/DSO_Calibrate.c:273-282`、`UserCode/Task/APP/DsoTask/DsoCoreTask.c:975`
 
 ## E. 信号源校准（AWG_Calibrate.c）
 
@@ -59,28 +59,28 @@
 
 ## F. 万用表电压档（DMM_V_Calibrate.c）
 
-- F1 零点以 `8192 − DMM_Voltage_Original` 减掉（**负号**，与电流档相反）：`UserCode/Task/APP/DmmCoreTask.c:1056`
-- F2 正负读数分别用 `DMM_Voltage_Factor_R` / `DMM_Voltage_Factor_B`：`UserCode/Task/APP/DmmCoreTask.c:1058`
-- F3 14 位中点固定 8192、满量程 16383，必须与 `CB_DMM_ADC_ConvCpltCallback` 的过采样倍数 `(sum>>2)/12` 一致：`UserCode/Task/APP/DmmCoreTask.c:1044-1051`
+- F1 零点以 `8192 − DMM_Voltage_Original` 减掉（**负号**，与电流档相反）：`UserCode/Task/APP/DmmCoreTask.c:1693`
+- F2 正负读数分别用 `DMM_Voltage_Factor_R` / `DMM_Voltage_Factor_B`：`UserCode/Task/APP/DmmCoreTask.c:1695`
+- F3 14 位中点固定 8192、满量程 16383，必须与 `CB_DMM_ADC_ConvCpltCallback` 的过采样倍数 `(sum>>2)/12` 一致：`UserCode/Task/APP/DmmCoreTask.c:1681-1688`
 - F4 退出顺序：保存 → `Calibrate_ReturnToMain` → `DMM_Switch_Mode(Voltage)` → PC12 拉低 → `DMM_ADC_DeInit`：`UserCode/Algorithm/calibrate/DMM_V_Calibrate.c:331-340`
 - F5 `AdcTim_OFF()` 必须在 `HAL_ADC_Start_DMA` 之前：`UserCode/Algorithm/calibrate/DMM_V_Calibrate.c:398-401`
 
 ## G. 万用表电流档（DMM_A_Calibrate.c）
 
-- G1 零点以 `8192 + DMM_Current_Original` 加回（**正号**，与电压档方向相反）：`UserCode/Task/APP/DmmCoreTask.c:1060`
-- G2 正负共用同一个 `DMM_Current_Factor`，没有第二斜率：`UserCode/Task/APP/DmmCoreTask.c:1061`
+- G1 零点以 `8192 + DMM_Current_Original` 加回（**正号**，与电压档方向相反）：`UserCode/Task/APP/DmmCoreTask.c:1697`
+- G2 正负共用同一个 `DMM_Current_Factor`，没有第二斜率：`UserCode/Task/APP/DmmCoreTask.c:1698`
 - G3 退出顺序同 F4：`UserCode/Algorithm/calibrate/DMM_A_Calibrate.c:232-240`
 - G4 焦点方向键语义与其它校准页相反（上键/左转 = +1）：`UserCode/Algorithm/calibrate/DMM_A_Calibrate.c:126-133`、`:215-222`
 
 ## H. 万用表电阻档（DMM_R_Calibrate.c）
 
 - H1 基准阻值 `R0 = Rx_std × (Vref − Vc) / Vc`，Vref 是本档空载电压、Vc 是接标准电阻时的读数：`UserCode/Algorithm/calibrate/DMM_R_Calibrate.c:372-375`
-- H2 测量侧必须与标定式同形：`R = r_ref × Vx / (v_ref − Vx)`：`UserCode/Task/APP/DmmCoreTask.c:465-467`
-- H3 参数名与档位枚举**错位**：`DMM_Res_R200*` 对应 `DMM_RES_RANGE_2K`（200Ω 基准），`DMM_Res_R2K*` 对应 `DMM_RES_RANGE_30K`（2KΩ 基准）：`UserCode/Task/APP/DmmCoreTask.c:465-466`、`UserCode/Manager/SwitchManager.h:72-73`
+- H2 测量侧必须与标定式同形：`R = r_ref × Vx / (v_ref − Vx)`：`UserCode/Task/APP/DmmCoreTask.c:581-583`
+- H3 参数名与档位枚举**错位**：`DMM_Res_R200*` 对应 `DMM_RES_RANGE_2K`（200Ω 基准），`DMM_Res_R2K*` 对应 `DMM_RES_RANGE_30K`（2KΩ 基准）：`UserCode/Task/APP/DmmCoreTask.c:581-582`、`UserCode/Manager/SwitchManager.h:72-73`
 - H4 切档必须**同时**写 `dmm_res_mode` 与调 `DMM_Res_Range_Ctrl()`，只改一个会让电压存到错的档：`UserCode/Algorithm/calibrate/DMM_R_Calibrate.c:155-156`、`:241-242`
 - H5 `DMM_Res_Range_Ctrl` 内部先双关再开目标档并 `osDelay(20)`，换档后需稳定时间：`UserCode/Manager/SwitchManager.c:175-184`
 - H6 `DMM_Calc_R0_SinglePoint` 没有除零保护，`Vc_std = 0` 会写入 inf 并落盘——已知风险，改代码前须先加判据：`UserCode/Algorithm/calibrate/DMM_R_Calibrate.c:373`
-- H7 电阻零点按档位取，二极管档固定用 2KΩ 基准的零点：`UserCode/Task/APP/DmmCoreTask.c:1074-1078`
+- H7 电阻零点按档位取，二极管档固定用 2KΩ 基准的零点：`UserCode/Task/APP/DmmCoreTask.c:1711-1715`
 
 ## I. 全模块通用
 

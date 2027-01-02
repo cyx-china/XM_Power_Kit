@@ -23,7 +23,7 @@
 | `void Boot_Proto_Poll(void)` | `boot_proto.c:184` | 循环 `Boot_Usb_Read(chunk, 128)` 直到读空，每块调 `SerialProto_Feed(LINK_USB, chunk, n)`。一次取 128 字节以减少长帧的循环次数 |
 | `void Boot_Proto_OnFrame(const ProtoFrame_t *frame)` | `boot_proto.c:179` | 单行转发到 `static handle()`；**在主循环上下文执行，所以可以放心做文件操作** |
 | `static void handle(const ProtoFrame_t *req)` | `boot_proto.c:130` | 分发命令，见下方命令表；处理完先 `reply()` 再按需 `HAL_Delay(300)` + `__disable_irq()` + `NVIC_SystemReset()` |
-| `static uint8_t cmd_info(uint8_t *out, uint16_t *out_len)` | `boot_proto.c:41` | 拼 `SYS_INFO` 负载：PROTO_VER / 固件串 "XM Power Kit Bootloader" / 参数个数 0 / 参数字节 0 / 特性位 / 蓝牙波特率 0 / 总容量 KB / 空闲 KB。**字段顺序与主固件 `Serial_HandleSysInfo`（`SerialCoreTask.c:75-102`）逐字节一致** |
+| `static uint8_t cmd_info(uint8_t *out, uint16_t *out_len)` | `boot_proto.c:41` | 拼 `SYS_INFO` 负载：PROTO_VER / 固件串 "XM Power Kit Bootloader" / 参数个数 0 / 参数字节 0 / 特性位 / 蓝牙波特率 0 / 总容量 KB / 空闲 KB。**字段顺序与主固件 `Serial_HandleSysInfo`（`SerialCoreTask.c:85-113`）逐字节一致** |
 | `static uint8_t cmd_apply(uint8_t *out, uint16_t *out_len)` | `boot_proto.c:80` | ① `Boot_FindPackage` 找包（无 → `ST_E_NOTFOUND`）② `Boot_Pkg_Load` 校验（失败 → 回 13 字节明细后返回 `ST_E_CRC`）③ 读状态记录取 `token+1` ④ 写 8 字节 `REQ.BIN`（op=UPGRADE）。**不搬固件，不重启**（重启由 `handle` 统一做） |
 | `static void reply(uint8_t cmd, uint8_t seq, uint8_t status, const uint8_t *data, uint16_t len)` | `boot_proto.c:24` | 组 `[status][data...]` 后 `SerialProto_Send(LINK_USB, ...)`。`out` 是 `PROTO_MAX_PAYLOAD+1`=513 字节的静态缓冲 |
 
@@ -60,7 +60,7 @@
 |---|---|---|---|
 | 帧格式 `A5 5A LEN(2) CMD SEQ ... CRC16` | `SerialProto.c` | 同一个 `SerialProto.c`（`BOOTLOADER` 宏） | **完全一致**，同一份源码编译 |
 | CRC16-CCITT-FALSE | `SerialProto.c:29` | 同上 | 一致 |
-| `SYS_INFO` 字段顺序 | `SerialCoreTask.c:85-99` | `boot_proto.c:49-68` | **一致**（ver, len, fw, 参数个数, 参数字节, 特性位, 波特率, 总KB, 空闲KB） |
+| `SYS_INFO` 字段顺序 | `SerialCoreTask.c:95-110` | `boot_proto.c:49-68` | **一致**（ver, len, fw, 参数个数, 参数字节, 特性位, 波特率, 总KB, 空闲KB） |
 | 特性位 | `0x000F` | `0x0011 + 0x0004 + 0x0008 = 0x001D` | **有意不同**：bit1(BT) 在主固件置 1，bootloader 置 0；bit4 只有 bootloader 置 1，这正是上位机判断"维护模式"的依据 |
 | 参数个数/字节数 | `Param_Number` / 248 | 0 / 0 | **有意不同**：维护模式没有参数，上位机会据此置灰参数页 |
 | `FS_*` 命令 | `FileService_Handle` | 同一个 `FileService.c` | **完全一致**，同一份源码编译 |
@@ -82,5 +82,5 @@
 ## 七、待确认
 
 - **`SerialProto.c` 在 `BOOTLOADER` 下把帧放在 `static ProtoFrame_t frame` 里**（`SerialProto.c:164`），并注释"bootloader 栈很小"。`ProtoFrame_t` 含 `data[512]`，约 519 字节；这是 RAM 里的固定开销（远小于 39KB 的 bss 余量，无风险）。
-- 主固件 `Serial_HandleSysInfo` 把固件版本串截断到 40 字节（`SerialCoreTask.c:81-83`），bootloader 的 `BOOT_FW_STRING` 只有 22 字节，无截断。
+- 主固件 `Serial_HandleSysInfo` 把固件版本串截断到 40 字节（`SerialCoreTask.c:91-93`），bootloader 的 `BOOT_FW_STRING` 只有 22 字节，无截断。
 - `cmd_info` 的"参数个数"写 0 而"参数字节数"也写 0（`boot_proto.c:56-58`）；若上位机以"参数字节数==0"判断"无参数"，与"参数个数==0"是冗余判据。

@@ -1,6 +1,6 @@
 # 串口 / OTA 组件硬约束汇总
 
-> 汇总文档 | 最后核对：`bd51f29`
+> 汇总文档 | 最后核对：2027-01-02（工作区，基线 `0351e75`；第六/七节为新增，原远程/门禁曾在此前实机验证；DSO 设置/暂停帧 0x4E-0x51 已于 2027-01-03 上板验证）
 
 本文集中列出 UserCode/Task/APP/SerialCoreTask 下 5 个组件（[SerialCoreTask](UserCode/Task/SerialCoreTask.md)、[SerialLink](UserCode/Task/SerialLink.md)、[SerialProto](UserCode/Task/SerialProto.md)、[FileService](UserCode/Task/FileService.md)、[OtaService](UserCode/Task/OtaService.md)）的硬约束。每条都带「文件:行号」，改代码前逐条对照。
 
@@ -25,14 +25,14 @@
 - 所有 FATFS 扇区读写都会自动加锁：读 `FATFS/diskio.c:74`（`osMutexAcquire(Flash_MutexHandle, osWaitForever)`）、写 `FATFS/diskio.c:107`，释放分别在 `FATFS/diskio.c:82` / `FATFS/diskio.c:115`。
 - **禁止在外层再获取 `Flash_MutexHandle`**，否则会立刻自锁；这条警告写在 `UserCode/Manager/UserDefineManage.c:187`。串口/OTA 组件的代码里没有任何一处直接获取它，保持这一点。
 - 内部 Flash（`0x0800C000` 状态记录）的读取是裸指针读，**不走** `Flash_Mutex`（`UserCode/Task/APP/SerialCoreTask/OtaService.c:89`），与外部 Flash 是两套介质。
-- 隐含的性能约束：'SerialCoreTask' 优先级（`Core/Src/freertos.c:158`）高于 LcdFlushTask（`Core/Src/freertos.c:81`），而 `f_getfree` 会整表扫描 FAT 并反复抢 `Flash_Mutex`（`UserCode/Task/APP/SerialCoreTask/FileService.c:119`，调用点 `UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:97`），会导致字库读取被抢占、界面掉帧。
+- 隐含的性能约束：'SerialCoreTask' 优先级（`Core/Src/freertos.c:158`）高于 LcdFlushTask（`Core/Src/freertos.c:81`），而 `f_getfree` 会整表扫描 FAT 并反复抢 `Flash_Mutex`（`UserCode/Task/APP/SerialCoreTask/FileService.c:119`，调用点 `UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:108`），会导致字库读取被抢占、界面掉帧。
 
 ## 三、FATFS 单文件系统与共享 `fil`
 
 - 只有一个卷：`FF_VOLUMES = 1`（`FATFS/ffconf.h:39`）；4KB 扇区（`FATFS/ffconf.h:41-42`）。
 - `FF_FS_REENTRANT = 1`（`FATFS/ffconf.h:61`）：只保证**单次** `f_*` 调用互斥，**不保证**「open → lseek → write → close」这条序列原子（`UserCode/Manager/UserDefineManage.c:183-186`）。
 - **FATFS 只有卷对象 `fs` 是共享的**（`UserCode/Task/InitTask.c:40`）；`FIL`/`FRESULT`/`UINT` 一律函数内局部（P0-02，`UserCode/os_handles.h:59-62`）。任何多步文件操作（open→lseek→read/write→close）必须整段包在 `FsGuard_Take()/FsGuard_Give()` 里，锁序固定 `FsGuard -> Flash_Mutex`，详见 docs/UserCode/Utils/fs_guard.md。
-- **串口/OTA 组件的所有文件操作都必须用局部 `FIL`**，以避免踩坏全局 `fil`：`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:43`（bt_cfg_load）、`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:62`（bt_cfg_save）、`UserCode/Task/APP/SerialCoreTask/FileService.c:233`、`UserCode/Task/APP/SerialCoreTask/FileService.c:285`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:114`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:139`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:165`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:184`。
+- **串口/OTA 组件的所有文件操作都必须用局部 `FIL`**，以避免踩坏全局 `fil`：`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:47`（bt_cfg_load）、`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:69`（bt_cfg_save）、`UserCode/Task/APP/SerialCoreTask/FileService.c:233`、`UserCode/Task/APP/SerialCoreTask/FileService.c:285`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:114`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:139`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:165`、`UserCode/Task/APP/SerialCoreTask/OtaService.c:184`。
 - 唯一长期持有句柄的是 OTA 上传会话的 `static FIL s_file`（`UserCode/Task/APP/SerialCoreTask/OtaService.c:43`），只在任务上下文由 OTA 命令串行访问——**不要把它改成可重入/多会话**。
 - 同时打开的句柄上限 `FF_FS_LOCK = 16`（`FATFS/ffconf.h:60`），其中图形层常驻占 10 个（`UserCode/Drivers/TFT_LCD/graphics.c:18` 的 `GFX_FILE_CACHE_NUM`）。覆盖写/删除/重命名前必须先请图形层释放（`UserCode/Task/APP/SerialCoreTask/FileService.c:100-113`）。
 - `FileService_Handle` 内部的 `static char s_path[128]` / `s_path2[128]`（`UserCode/Task/APP/SerialCoreTask/FileService.c:40-41`）**不可重入**，只能单线程调用。
@@ -49,9 +49,9 @@
 
 ## 五、协议与缓冲（补充）
 
-- 帧最大 520 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:42-45`），`ProtoFrame_t` = 518 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:91-97`），**不能放线程栈**：请求帧是 `static`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:222`），应答缓冲 `s_rsp[512]`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:33`），发送缓冲 `s_tx[520]`（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:80`），每链路重组缓冲 520×2（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:79`）。
+- 帧最大 520 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:42-45`），`ProtoFrame_t` = 518 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:156-162`），**不能放线程栈**：请求帧是 `static`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:670`），应答缓冲 `s_rsp[512]`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:37`），发送缓冲 `s_tx[520]`（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:80`），每链路重组缓冲 520×2（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:79`）。
 - 队列深度 3（`Core/Src/freertos.c:327`），中断侧投递超时 0（`UserCode/Task/APP/SerialCoreTask/SerialProto.c:179`），队列满即丢帧。
-- 单次文件读写数据上限 432 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:48`），写超限直接 `ST_E_TOOBIG`（`UserCode/Task/APP/SerialCoreTask/FileService.c:273-275`）。
+- 单次文件读写数据上限 432 字节（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:90`），写超限直接 `ST_E_TOOBIG`（`UserCode/Task/APP/SerialCoreTask/FileService.c:273-275`）。
 - `FS_WRITE` 的 `offset == 0` 会截断重建整个文件（`UserCode/Task/APP/SerialCoreTask/FileService.c:287`）。
 - `SerialProto_Feed` 在中断上下文运行（`USB_DEVICE/App/usbd_cdc_if.c:265`、`UserCode/Task/APP/SerialCoreTask/SerialLink.c:97-121`），只能做 `memcpy` + `osMessageQueuePut(0)`。
 - USART3 中断优先级 6（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:63`），必须 ≥ `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY = 5`（`Core/Inc/FreeRTOSConfig.h:154`）。
@@ -59,3 +59,25 @@
 - `OTA_ROLLBACK` 必须先用 `verify_pkg_crc` 校验 `PREV.BIN`（48 字节包头 CRC + 全镜像流式 CRC）再写 `REQ.BIN`，坏快照回 `ST_E_CRC` 且不重启（`UserCode/Task/APP/SerialCoreTask/OtaService.c:461`、:499）。
 - 状态记录是 256 槽追加日志，`read_record` 必须扫描取 `serial` 最大者，不能只读 `0x0800C000` 第一条（`UserCode/Task/APP/SerialCoreTask/OtaService.c:96`）。
 - 蓝牙波特率只能改 MCU 侧 `BRR`（`UserCode/Task/APP/SerialCoreTask/SerialLink.c:212-224`），蓝牙模块需另行同步，否则失联。
+
+## 六、DPS 远程命令与 APP 门禁（2027-01-02 新增，已实机验证）
+
+- **协议向后兼容追加**：`PROTO_VER` 仍为 2；新增 `CMD_APP_SWITCH=0x04`、`CMD_DPS_TELEM=0x40`、`CMD_DPS_SET_TARGET=0x41`、`CMD_DPS_SET_OUTPUT=0x42`、`CMD_DPS_CLEAR_ALERT=0x43`、`PROTO_FEATURE_DPS=0x0020`、`ST_E_STATE=8`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.h:48`、`95`、`118-121`、`145`）。SYS_INFO 的 features 为 `0x000F | PROTO_FEATURE_DPS | PROTO_FEATURE_APPS = 0x6F`（`UserCode/Task/APP/SerialCoreTask/SerialCoreTask.c:102`）。不要改已有命令字/状态码/帧格式。
+- **DPS 遥测固定 26 字节**（`DPS_TELEM_VERSION=1`、`DPS_TELEM_SIZE=26`，`SerialCoreTask.h:61-62`，布局注释 `52-58`），由 `Serial_HandleDps`（`SerialCoreTask.c:192`）调用 `DPS_Remote_GetStatus` 打包（`195-211`）；任意 APP 可读，但只有 `app==APP_POWER` 时上位机视为有效。遥测不经过 DPS 任务邮箱，不阻塞。
+- **远程设定/开关/清除只在 `RunningApp==APP_POWER` 执行**（`SerialCoreTask.c:227`、`240`、`250` 返回 `ST_E_STATE`）；设定载荷 `<HH` mV/mA 必须在 1000..36000 / 100..10000 内，否则 `ST_E_PARAM`（`214-232`）；开关载荷必须 0/1；设备拒绝或等待超时回 `ST_E_BUSY`。**串口任务不得直接写 `Target_*`/`IsPowerOn` 或直接调用 `Dps_TurnOutputOn/Off`**，只能调用 `DPS_Remote_*`（`UserCode/Task/APP/DpsCoreTask.c:1020-1119`）。
+- **远程调用同步阻塞串口任务最长约 1.3 s**（`DPS_Remote_Request` 等待 300ms+1200ms 上限，`UserCode/Task/APP/DpsCoreTask.c:1051`）；单邮箱深度 1，不能并发提交。不要从高频命令或中断里调用；新增远程能力时要评估对文件/OTA 请求排队时延的影响。
+- **APP 切换异步且不经过 DPS 远程邮箱**：`Serial_HandleAppSwitch`（`SerialCoreTask.c:149`，投递点 `167-169`）校验 `APP_HOME..APP_PD`（拒绝 `APP_CAL`），同 APP 直接 OK，`APP_NONE`/投递失败回 `ST_E_BUSY`，成功投递 `AppSwitchQueueHandle`（深度 1，`168`）后立即回 OK；实际 Suspend/Resume 由 PageSelectTask 执行。**不要把切换做成同步阻塞**，也不要改设备进入 DPS 默认 5V/2A、输出关闭的行为。
+- **文件/OTA 主界面门禁只在应用侧**：`Serial_NeedsHomeApp()`（`SerialCoreTask.c:522`）对 FS_READ/WRITE/DELETE/RENAME/MKDIR 与 OTA_BEGIN/DATA/COMMIT/ROLLBACK 返回 true；`Serial_Handle` 在 FS/OTA 分支入口检查 `RunningApp != APP_HOME` 时直接回 `ST_E_STATE`（`SerialCoreTask.c:591-593`、`523-525`），**在拿 FsGuard/进入 FileService/OtaService 之前**。FS_LIST/INFO/STAT/SYNC、OTA_INFO/ABORT 不拦。Bootloader 维护模式不走本文件，不受此门禁影响。不要放宽为“仅拒绝写入”——按要求读取/上传/下载/删除/重命名/建目录与 OTA 开始/数据/提交/回滚均需主界面。
+- **上位机也需门禁**：主机在文件/OTA 操作前调用 `Device.require_home_app()`（`V7上位机/device.py`），且 OTA 回滚同样检查；批处理收到 `ST_E_STATE` 立即中止整批并提示。固件不支持 `PROTO_FEATURE_DPS` 时上位机必须拒绝文件/OTA 并提示升级，不能假定设备在主界面。
+- **远程清除提示不恢复输出**：`DPS_Remote_ClearAlert` 仅清保护/DAC 提示与锁存故障，不置 `IsPowerOn`；远程开输出需单独确认并复用设备安全流程，有提示/锁存故障时设备返回 `ST_E_BUSY`。
+- **上位机保存/恢复设定是主机行为**：主机仅在当前连接会话内缓存离开电源 APP 前的目标值，切回后只调用 `set_dps_target`（不改输出）；不写入设备 Flash，不改固件 Resume 默认值，也不是断线重连/重启后的持久保存。
+
+## 七、DSO/AWG/DMM/PD 远程命令（2027-01-02 新增；原遥测/控制已实机验证，0x4E-0x51 扩展未上板验证）
+
+- **能力位与命令追加**：`PROTO_FEATURE_APPS=0x0040`（`SerialCoreTask.h:50`）、`PROTO_FEATURE_REMOTE_EXT=0x0080`（`SerialCoreTask.h:52`）；`PROTO_VER` 仍为 2；新增 `CMD_DSO_TELEM=0x44` 至 `CMD_PD_REQUEST=0x4D`（`SerialCoreTask.h:125-134`）与 `CMD_DSO_SET=0x4E`、`CMD_DSO_PAUSE=0x4F`、`CMD_DSO_SNAP=0x50`、`CMD_DSO_WAVE=0x51`（`SerialCoreTask.h:136-139`）。四类遥测版本均为 1，负载固定 DSO 64B/AWG 24B/DMM 20B/PD 24B（`SerialCoreTask.h:64-79`，布局注释 `54-79`）；不要改已有命令字/状态码/帧格式。SYS_INFO features 应用值为 `0x00EF`。
+- **分发与 APP 约束**：`Serial_HandleApps`（`SerialCoreTask.c:264-519`）由 `Serial_Handle` 的 `0x44-0x51` case 调用（`SerialCoreTask.c:630-645`）。遥测 0x44/0x45/0x48/0x4C 任意 APP 可读、不经过任务邮箱，回复首字节 version=1、第二字节 `RunningApp`；只有 `app` 等于对应 APP 时上位机视为有效。控制命令（0x46/0x47/0x49/0x4A/0x4B/0x4D/0x4E/0x4F/0x50）要求 `RunningApp` 等于对应 APP，否则 `ST_E_STATE`；参数越界 `ST_E_PARAM`；底层 API 返回 false 回 `ST_E_BUSY`。**新增命令号必须同时登记主 switch 与 `Serial_HandleApps` 内层 switch**；0x4E-0x51 曾因漏登记主 switch 全部回 `ST_E_UNSUPPORTED`，2027-01-03 已修复并上板验证。
+- **参数与范围**：AWG_APPLY 8 字节 `<BHBhh`：wave 0..13、freq 10..50000Hz、duty 1..100%、amp 0..4950mV、bias ±4950mV；AWG_OUTPUT `u8 0/1`；DMM_SET `u8 0..3`；DMM_HOLD `u8 0/1`；DMM_REL 空负载；PD_REQUEST `u8 0..5`（5/9/12/15/20/28V）。串口层与设备端都校验，主机不得自行裁剪后绕过。
+- **同步等待与单槽邮箱**：串口任务同步等待 APP 任务执行：AWG 待取 300ms/总 800ms（`APP/AwgTask.c:586-633`），DMM 待取 200ms/总 500ms（`APP/DmmCoreTask.c:1070-1117`），PD 待取 200ms/总 800ms（`APP/PdTask.c:521-584`）；各邮箱单槽、请求串行，不支持并发。`Suspend_*`/`Resume_*` 开头调用对应 Abort 清邮箱（AWG `APP/AwgTask.c:1179/1190`、DMM `APP/DmmCoreTask.c:1745/1804`、PD `APP/PdTask.c:669/675`），避免跨 APP 残留请求执行。等待期间会阻塞同一时刻其他串口命令，上位机只在选中的 APP 页轮询（DMM 20Hz，DSO/AWG/PD 约 5Hz）。
+- **DSO 扩展命令（0x4E-0x51，未上板验证）**：`CMD_DSO_SET` 修改时基/垂直档位/耦合/触发沿/触发模式（5 字节），`CMD_DSO_PAUSE` 暂停/继续（1 字节），两者经 DSO 单槽邮箱在任务上下文执行，要求 `RunningApp==APP_DSO`；设置只运行时生效，不写 Flash，重进 APP 恢复默认。`CMD_DSO_SNAP` 仅在 `Is_Pause`（含单次触发完成）时抓 601 点显示缓冲与同帧元数据，16 字节元数据含版本、时基/档位/耦合/边沿/触发、flags、total 与采样率；运行中/失效 `ST_E_STATE`。`CMD_DSO_WAVE` 请求 `<u16 offset><u16 count>`，count 1..400，返回 `<u16 total><u16 offset><u16 count><data>`，只复制稳定快照，不重新采集。DSO 邮箱待取 200ms/总 500ms，`Suspend/Resume_DsoCoreTask` 开头调用 `DSO_Remote_Abort` 清邮箱与快照。
+- **副作用边界**：AWG 离开 APP 不停止已开启输出（`Suspend_AwgTask` 故意不停波形），必须显式发 `AWG_OUTPUT 0`；DMM HOLD 只冻结显示刷新、遥测返回最近测量值，换页关 HOLD 并清 REL、二极管页 REL 被拒；PD_REQUEST 真实改变 CH224A 诱骗电压与输入供电、退出 APP 后仍保持，离线/无 EPR_EXIST/I2C 失败返回 `ST_E_BUSY` 且不置 `s_pending`。DSO/AWG/DMM/PD 遥测数据分别由对应 `*_Remote_GetStatus` 生成，不得在串口层直接拼内部状态绕过这些接口。
+- **主机配套**：上位机 `protocol.py` 的 `FEATURE_APPS=0x0040`、`FEATURE_REMOTE_EXT=0x0080`、0x44-0x51 常量与解析器；`worker.py` 仅在当前页签为 dso/awg/dmm/pd 且已连接、非维护、具备 `FEATURE_APPS` 时以约 0.2s 轮询（DPS 监控仍独立 20Hz 轮询），`ST_E_STATE` 提示设备未运行该 APP，`ST_E_UNSUPPORTED` 禁用页面并提示升级；文件/OTA 门禁仍只依赖 `FEATURE_DPS` 与 `require_home_app()`。

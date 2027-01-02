@@ -37,7 +37,7 @@
 
 ## 五、约束与陷阱
 
-- **只投递事件，不做分发**：`Encoder_Scan` 只往 `KeyEventQueue` 放 `KeyEventMsg_t`（8 字节值拷贝），**谁消费谁决定语义**——GUI 在 `gui_task.c:79` 取、各 APP 在自己的循环里取（`DpsCoreTask.c:909/932`、`DsoCoreTask.c:413`、`AwgTask.c:797`、`DmmCoreTask.c:141`、`PdTask.c:421`、`CalibrateTask.c:175`）。队列深度 8，消费者不快会丢事件（`osMessageQueuePut(...,0,0)` 不等待）。
+- **只投递事件，不做分发**：`Encoder_Scan` 只往 `KeyEventQueue` 放 `KeyEventMsg_t`（8 字节值拷贝），**谁消费谁决定语义**——GUI 在 `gui_task.c:79` 取、各 APP 在自己的循环里取（`DpsCoreTask.c:1409/1448`、`DsoCoreTask.c:423`、`AwgTask.c:1157`、`DmmCoreTask.c:172`、`PdTask.c:653`、`CalibrateTask.c:175`）。队列深度 8，消费者不快会丢事件（`osMessageQueuePut(...,0,0)` 不等待）。
 - **4 个脉冲 = 1 格，另有死区 3**：`get_encoder_data` 的 `DEADZONE=3`、除数 `4`（`Encoder.c:165/171`），TIM4 又配置了 `IC1/IC2Prescaler=DIV2`（`Core/src/tim.c` 内），实际"转一格"对应的物理棘轮数与机械编码器规格相关，**改除数前先用 `get_encoder_data` 实测**。
 - **必须在 10ms 节拍调用**：`DEBOUNCE_CYCLES/LONG_PRESS_CYCLES/LONG_HOLD_INTERVAL` 的单位都是"扫描周期"（`Keys.h:51-55`），由 `IndevDetectTask` 的 `osDelay(10)` 保证；改变扫描周期会直接改变长按时长。
 - **旋转期间抑制长按/单击**：`rotated_while_down` 一旦置位，本次按下期间的 CLICK/LONG_PRESS/LONG_HOLD 全部不发（`Encoder.c:103/117/129`），目的是"边转边按"只被当作调节而不是确认。**这是交互层面的硬约定**，各 APP 的"按一下确认"逻辑依赖它。
